@@ -33,8 +33,10 @@ COPY --from=deps /app/package.json /app/package.json
 COPY --from=build /src/server/package.json ./package.json
 COPY --from=build /src/server/dist ./dist
 COPY --from=build /src/web/dist /app/web/dist
-RUN mkdir -p /config && chown node:node /config
-# Runs as the unprivileged "node" user (uid 1000). Override with `user:` in docker-compose if needed.
+# /config is sticky + world-writable so any PUID:PGID (compose `user:`) can create its database there:
+# a fresh named volume copies this mode, and with cap_drop ALL no entrypoint chown is possible.
+RUN mkdir -p /config && chown node:node /config && chmod 1777 /config
+# Runs as the unprivileged "node" user (uid 1000) unless overridden with `user:` in docker-compose.
 USER node
 VOLUME ["/config"]
 EXPOSE 8787

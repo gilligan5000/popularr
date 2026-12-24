@@ -39,7 +39,7 @@ Popularr **only reads** your music. It never writes, tags, moves, renames or del
 
 How this is enforced:
 
-1. Mount your music with `:ro` (see the compose file), so the kernel refuses writes.
+1. The compose file mounts your music read-only (`read_only: true`), so the kernel refuses writes. It never creates the folder on the host.
 2. The scanner only uses `opendir`/`stat` and read-only file opens. A unit test (`server/test/readonly.test.ts`) fails the build if file-mutating `fs` calls appear in the library code. The end-to-end test hashes the library folder before and after a scan.
 3. **Library → Library folders** shows whether each folder is readable and warns if a mount is writable.
 
@@ -47,36 +47,19 @@ The only place Popularr writes is its own `/config` directory (SQLite database).
 
 ## Quick start (docker compose)
 
-```yaml
-services:
-  popularr:
-    build: .                     # or an image you publish yourself
-    container_name: popularr
-    restart: unless-stopped
-    user: "1000:1000"
-    ports:
-      - "8787:8787"
-    environment:
-      - TZ=America/New_York
-      - POPULARR_LIBRARY_PATHS=/music
-    volumes:
-      - ./config:/config
-      - /path/to/your/music:/music:ro
-    read_only: true
-    tmpfs: [/tmp]
-    security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]
-```
+The included `docker-compose.yml` is configured **only through environment variables**, so you don't need to edit it. Put the variables in a `.env` file next to it, or in a Portainer stack (see below).
 
 ```bash
 git clone https://github.com/gilligan5000/popularr.git
 cd popularr
-# edit docker-compose.yml: set the music path (keep :ro) and the user id
-mkdir -p config && sudo chown 1000:1000 config
+cat > .env <<'ENV'
+POPULARR_MUSIC_PATH=/path/on/host/to/Music
+PORT=8787
+ENV
 docker compose up -d --build
 ```
 
-Open `http://<host>:8787`, then:
+Open `http://<host>:<PORT>`, then:
 
 1. Create the admin account (first visit only).
 2. Go to **Settings → Indexers** and add your Prowlarr/Jackett Newznab or Torznab feeds.
@@ -85,17 +68,42 @@ Open `http://<host>:8787`, then:
 5. Go to **Library** and click **Rescan Library**.
 6. Go to **Charts → Add New Chart** and pick *Billboard Hot 100*.
 
-### Environment variables
+### Compose / stack variables
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `POPULARR_MUSIC_PATH` | **yes** | – | **Full path on the host** to your music folder. It is mounted read-only at `/music`. The folder must already exist: it is never created. |
+| `PORT` | no | `8787` | Host port for the web UI. Inside the container the app always listens on 8787. |
+| `PUID` / `PGID` | no | `1000` / `1000` | User and group the app runs as. They must be able to **read** your music. |
+| `TZ` | no | `UTC` | Time zone, for example `America/New_York` |
+| `POPULARR_SECURE_COOKIES` | no | `false` | Set to `true` behind an HTTPS reverse proxy. |
+
+The paths inside the container are fixed: music is at `/music` and the database at `/config`. A stack variable such as `POPULARR_LIBRARY_PATHS` is **ignored** by the compose file, so you can delete it. To add more music folders, mount them yourself and add their container paths under **Settings → General**.
+
+The database lives in the named volume `popularr-config`. `/config` in the image is world-writable (mode 1777), so any `PUID`/`PGID` can create the database on a fresh volume. The tradeoff: other users *inside the container* could also write there, but the container runs only Popularr.
+
+### Portainer (Git stack)
+
+1. **Stacks → Add stack → Repository.** Use repository URL `https://github.com/gilligan5000/popularr`, reference `refs/heads/main` and compose path `docker-compose.yml`.
+2. Under **Environment variables**, add `POPULARR_MUSIC_PATH` and optionally `PORT`, `PUID`, `PGID` and `TZ` (see the table above).
+3. Deploy. Portainer builds the image from the repository.
+
+`POPULARR_MUSIC_PATH` must be the **full host path** as the Docker host sees it. On TrueNAS SCALE, pools are normally mounted under `/mnt/<pool>`, so a dataset `YottaPool96TB/Media/Music` is `/mnt/YottaPool96TB/Media/Music`. If the path is missing, deploy fails with *"Set POPULARR_MUSIC_PATH …"*. If the path is wrong, it fails with a "bind source path does not exist" error instead of creating a folder.
+
+### Upgrading from the old `./config` bind mount
+
+Earlier versions of the compose file stored the database in a `./config` folder. If you already have data there, keep using it: in your own copy of the compose file, replace the `popularr-config` volume entry with `- ./config:/config` (or an absolute host path). Otherwise Popularr starts with an empty database in the new named volume.
+
+### Advanced environment variables (container)
+
+These are read by the app itself. When you use the included compose file, add them under `environment:`.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `PORT` | `8787` | HTTP port |
-| `POPULARR_DATA_DIR` | `/config` (image) | Database location |
-| `POPULARR_LIBRARY_PATHS` | `/music` (image) | Library folders inside the container, separated by `,` or `;`. More can be added in Settings → General. |
 | `POPULARR_ADMIN_USER` / `POPULARR_ADMIN_PASSWORD` | – | Create the admin account on first start, so the setup page is skipped. |
-| `POPULARR_SECURE_COOKIES` | `false` | Set to `true` when served over HTTPS, so the session cookie is marked `Secure`. |
 | `POPULARR_AUTH_DISABLED` | `false` | Turns off the built-in login. Only use this behind a reverse proxy that does its own authentication. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `PORT`, `POPULARR_DATA_DIR`, `POPULARR_LIBRARY_PATHS` | `8787`, `/config`, `/music` | Fixed by the compose file. Only relevant when running without it. |
 
 ## Security
 
@@ -182,7 +190,7 @@ The integration tests run against **local mock servers** (`server/test/mocks.ts`
 
 ## Continuous integration
 
-The GitHub Actions workflow is stored at `ci/ci.yml`. It runs typecheck, tests and build, then builds the Docker image. To enable it, move it into place with `mkdir -p .github/workflows && git mv ci/ci.yml .github/workflows/ci.yml`, then commit and push. The automated upload could not create files under `.github/workflows` because it lacked GitHub's `workflows` permission.
+The GitHub Actions workflow (`.github/workflows/ci.yml`) runs typecheck, tests and the production build, then builds the Docker image. It does not push the image or start a container.
 
 ## Notes
 

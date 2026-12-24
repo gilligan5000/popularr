@@ -1,27 +1,40 @@
+# Popularr – configure everything with environment variables (a .env file next to this file,
+# or "Environment variables" in a Portainer stack). Only POPULARR_MUSIC_PATH is required.
+#
+#   POPULARR_MUSIC_PATH  full HOST path of your music folder (mounted read-only), e.g. /mnt/tank/Media/Music
+#   PORT                 host port for the web UI (default 8787)
+#   PUID / PGID          user/group the app runs as; must be able to READ your music (default 1000/1000)
+#   TZ                   time zone (default UTC)
 services:
   popularr:
     build: .
     image: popularr:latest
     container_name: popularr
     restart: unless-stopped
-    # Match the owner of ./config (and a user that can READ your music). Default image user is 1000:1000.
-    user: "1000:1000"
+    user: "${PUID:-1000}:${PGID:-1000}"
     ports:
-      - "8787:8787"
+      - "${PORT:-8787}:8787"
     environment:
-      - TZ=America/New_York
-      # Container paths of your music, comma separated. Mounted read-only below.
-      - POPULARR_LIBRARY_PATHS=/music
-      # Optional: create the admin account on first start instead of through the setup page.
-      # - POPULARR_ADMIN_USER=admin
-      # - POPULARR_ADMIN_PASSWORD=change-me-please
-      # Set to true when Popularr is served over HTTPS (reverse proxy) so the session cookie gets the Secure flag.
-      # - POPULARR_SECURE_COOKIES=true
+      TZ: ${TZ:-UTC}
+      # Fixed container paths – deliberately not taken from stack variables.
+      PORT: "8787"
+      POPULARR_DATA_DIR: /config
+      POPULARR_LIBRARY_PATHS: /music
+      # Optional: set to true behind an HTTPS reverse proxy (adds the Secure flag to the session cookie).
+      POPULARR_SECURE_COOKIES: ${POPULARR_SECURE_COOKIES:-false}
     volumes:
-      - ./config:/config
-      # READ-ONLY: Popularr never writes to your music, and :ro makes the kernel enforce it.
-      - /path/to/your/music:/music:ro
-    # Extra hardening: the container filesystem itself is read-only; only /config is writable.
+      # App database. Named volume: works on read-only host roots (TrueNAS, Portainer) without creating host folders.
+      - type: volume
+        source: popularr-config
+        target: /config
+      # READ-ONLY music. Never creates the host folder: a wrong path fails with a clear error instead.
+      - type: bind
+        source: ${POPULARR_MUSIC_PATH:?Set POPULARR_MUSIC_PATH to the full host path of your music folder, e.g. /mnt/pool/Media/Music}
+        target: /music
+        read_only: true
+        bind:
+          create_host_path: false
+    # Hardening: read-only container filesystem; only /config is writable.
     read_only: true
     tmpfs:
       - /tmp
@@ -29,3 +42,6 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+
+volumes:
+  popularr-config:
