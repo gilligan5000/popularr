@@ -1,0 +1,156 @@
+export type TrackStatus = 'available' | 'grabbed' | 'downloading' | 'downloaded' | 'failed' | 'missing';
+
+export interface Track {
+  id: number;
+  key: string;
+  artist: string;
+  title: string;
+  imageUrl: string | null;
+  rank: number | null;
+  lastWeek: number | null;
+  peak: number | null;
+  weeksOnChart: number | null;
+  onChart: boolean;
+  monitored: boolean;
+  firstSeen: string;
+  droppedAt: string | null;
+  status: TrackStatus;
+  library?: { source: 'folder' | 'plex'; artist: string; title: string; album?: string | null };
+  grab?: { id: number; status: string; releaseTitle: string; progress: number | null; message: string | null; grabbedAt: string };
+  charts?: string[];
+}
+
+export interface ChartSummary {
+  id: number;
+  provider: string;
+  key: string;
+  name: string;
+  category: string | null;
+  monitored: boolean;
+  autoSearch: boolean;
+  refreshHours: number;
+  lastRefreshedAt: string | null;
+  chartDate: string | null;
+  lastError: string | null;
+  coverUrl: string | null;
+  refreshing?: boolean;
+  stats: { total: number; available: number; wanted: number; missing: number; dropped: number };
+}
+
+export interface ChartDetail extends ChartSummary {
+  tracks: Track[];
+}
+
+export interface Release {
+  id: string;
+  title: string;
+  size: number;
+  protocol: 'usenet' | 'torrent';
+  indexer: string;
+  seeders?: number;
+  peers?: number;
+  publishDate?: string;
+  score: number;
+  rejection: string | null;
+  reasons: string[];
+  format: string;
+  infoUrl?: string;
+}
+
+export interface SearchAllState {
+  running: boolean;
+  scope: string;
+  chartId: number | null;
+  total: number;
+  done: number;
+  grabbed: number;
+  notFound: number;
+  skipped: number;
+  errors: number;
+  current: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  cancelRequested: boolean;
+  events: Array<{ time: string; track: string; result: string; ok: boolean }>;
+}
+
+export interface FieldDef {
+  name: string;
+  label: string;
+  type: 'text' | 'url' | 'password' | 'number' | 'checkbox' | 'select';
+  required?: boolean;
+  secret?: boolean;
+  default?: string | number | boolean;
+  help?: string;
+  options?: Array<{ value: string; label: string }>;
+}
+
+export interface ImplementationDef {
+  kind: 'indexer' | 'downloadClient' | 'mediaServer';
+  implementation: string;
+  name: string;
+  protocol?: 'usenet' | 'torrent';
+  fields: FieldDef[];
+}
+
+export interface Integration {
+  id: number;
+  kind: ImplementationDef['kind'];
+  implementation: string;
+  name: string;
+  enabled: boolean;
+  priority: number;
+  settings: Record<string, unknown>;
+}
+
+export interface Grab {
+  id: number;
+  track_key: string;
+  artist: string;
+  title: string;
+  release_title: string;
+  protocol: 'usenet' | 'torrent';
+  indexer_name: string | null;
+  client_name: string | null;
+  size: number | null;
+  status: 'grabbed' | 'downloading' | 'completed' | 'failed';
+  progress: number | null;
+  message: string | null;
+  grabbed_at: string;
+  updated_at: string;
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+let onUnauthorized: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: () => void) {
+  onUnauthorized = fn;
+}
+
+export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method: opts.method ?? 'GET',
+    credentials: 'same-origin',
+    headers: {
+      Accept: 'application/json',
+      'X-Requested-With': 'popularr',
+      ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : undefined;
+  if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/auth/')) onUnauthorized?.();
+    throw new ApiError(res.status, (data as { error?: string })?.error ?? `HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export const post = <T = unknown>(path: string, body: unknown = {}) => api<T>(path, { method: 'POST', body });
+export const put = <T = unknown>(path: string, body: unknown = {}) => api<T>(path, { method: 'PUT', body });
+export const del = <T = unknown>(path: string) => api<T>(path, { method: 'DELETE' });
