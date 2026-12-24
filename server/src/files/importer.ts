@@ -34,17 +34,21 @@ export function applyRemotePathMappings(clientPath: string, mappings: RemotePath
   return best ? best.local + p.slice(best.remote.length) : p;
 }
 
-function listAudio(start: string, limit = 5000): string[] {
+export const VIDEO_EXTENSIONS = new Set(['.mkv', '.mp4', '.avi', '.m2ts', '.webm', '.mov', '.wmv', '.mpg', '.mpeg', '.ts', '.m4v', '.vob']);
+/** Start of the import message for downloads that held only video; auto search skips those releases. */
+export const VIDEO_ONLY_PREFIX = 'Video only:';
+
+function listAudio(start: string, limit = 5000, exts: Set<string> = AUDIO_EXTENSIONS): string[] {
   const out: string[] = [];
   const st = fs.lstatSync(start);
-  if (st.isFile()) return AUDIO_EXTENSIONS.has(path.extname(start).toLowerCase()) ? [start] : [];
+  if (st.isFile()) return exts.has(path.extname(start).toLowerCase()) ? [start] : [];
   const walk = (dir: string, depth: number) => {
     if (depth > 6 || out.length >= limit) return;
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       if (e.name.startsWith('.')) continue;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) walk(full, depth + 1);
-      else if (e.isFile() && AUDIO_EXTENSIONS.has(path.extname(e.name).toLowerCase())) out.push(full);
+      else if (e.isFile() && exts.has(path.extname(e.name).toLowerCase())) out.push(full);
     }
   };
   if (st.isDirectory()) walk(start, 0);
@@ -99,7 +103,21 @@ export async function importDownload(app: Popularr, grab: Pick<GrabRow, 'id' | '
   } catch (err) {
     return { status: 'blocked', message: `Cannot read "${local}": ${(err as Error).message}` };
   }
-  if (!files.length) return { status: 'blocked', message: `No audio files found in "${local}"` };
+  if (!files.length) {
+    let videos = 0;
+    try {
+      videos = listAudio(local, 5000, VIDEO_EXTENSIONS).length;
+    } catch {
+      /* unreadable: report as no audio */
+    }
+    if (videos) {
+      return {
+        status: 'blocked',
+        message: `${VIDEO_ONLY_PREFIX} the download contained only video files (${videos}) and no audio, so it was not imported. Automatic search will not pick this release again.`,
+      };
+    }
+    return { status: 'blocked', message: `No audio files found in "${local}"` };
+  }
   const pick = await pickFile(files, grab.artist, grab.title, getGeneral(app.db).preferredFormat);
   if (!pick) return { status: 'blocked', message: `None of the ${files.length} audio file(s) in the download matched "${grab.artist} - ${grab.title}"` };
 

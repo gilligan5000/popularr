@@ -30,7 +30,7 @@ export function SettingsPage() {
 // ---------------------------------------------------------------- general
 interface General {
   libraryPaths: string[]; libraryScanHours: number; searchDelaySeconds: number; preferredFormat: 'flac' | 'mp3' | 'any';
-  minAutoGrabScore: number; maxReleaseSizeMb: number; regrabAfterDays: number; envLibraryPaths?: string[];
+  audioOnly: boolean; minAutoGrabScore: number; maxReleaseSizeMb: number; regrabAfterDays: number; envLibraryPaths?: string[];
   libraryScanSchedule: Schedule | null;
 }
 
@@ -73,6 +73,9 @@ function GeneralTab() {
           <select className="input" value={g.preferredFormat} onChange={(e) => setG({ ...g, preferredFormat: e.target.value as General['preferredFormat'] })}>
             <option value="any">Any</option><option value="flac">FLAC (lossless)</option><option value="mp3">MP3</option>
           </select></div>
+        <div className="form-row"><label>Audio only</label>
+          <div><input type="checkbox" checked={g.audioOnly !== false} onChange={(e) => setG({ ...g, audioOnly: e.target.checked })} />
+            <div className="help">Skip music videos and other video releases (mkv, mp4, 1080p, Audio/Video category) when picking downloads.</div></div></div>
         <div className="form-row"><label>Minimum score to auto-grab</label>
           <div><input className="input" type="number" min={0} max={200} value={g.minAutoGrabScore} onChange={num('minAutoGrabScore')} />
             <div className="help">Automatic searches only grab the best release if it scores at least this much.</div></div></div>

@@ -14,8 +14,13 @@ import { buildQueries, rankReleases, type ScoredRelease } from './search/scoring
 import { chartTracks, getChart, listChartRows, type ChartRow, type ChartTrackRow } from './charts/service.js';
 import { httpFetch, sleep } from './util/http.js';
 import { trackKey } from './util/normalize.js';
-import { importDownload, type ImportResult } from './files/importer.js';
+import { importDownload, VIDEO_ONLY_PREFIX, type ImportResult } from './files/importer.js';
 import { containerTimeZone, describeSchedule, formatLocal, nextRun, type Schedule } from './schedule.js';
+
+/** A completed grab whose download turned out to hold only video files. */
+function isVideoOnlyGrab(g: GrabRow): boolean {
+  return g.import_status === 'blocked' && (g.import_message ?? '').startsWith(VIDEO_ONLY_PREFIX);
+}
 
 export type TrackStatus = 'available' | 'grabbed' | 'downloading' | 'downloaded' | 'failed' | 'missing';
 
@@ -85,6 +90,7 @@ export function publicRelease(id: string, r: ScoredRelease) {
     size: r.size,
     protocol: r.protocol,
     indexer: r.indexerName,
+    categories: r.categories,
     seeders: r.seeders,
     peers: r.peers,
     publishDate: r.publishDate,
@@ -196,6 +202,8 @@ export class Popularr {
     };
     if (g.status === 'failed') return { status: 'failed', grab };
     if (g.status === 'completed') {
+      // The download held only video: the song is still missing, search again (that release is skipped).
+      if (isVideoOnlyGrab(g)) return { status: 'missing', grab };
       const ageDays = (Date.now() - Date.parse(g.updated_at + (g.updated_at.endsWith('Z') ? '' : 'Z'))) / 86400_000;
       return ageDays > getGeneral(this.db).regrabAfterDays ? { status: 'missing', grab } : { status: 'downloaded', grab };
     }
@@ -328,7 +336,7 @@ export class Popularr {
         }
       }));
       releases = releases.concat(batches.flat());
-      ranked = this.rank(releases, artist, title, indexers, settings.preferredFormat, settings.maxReleaseSizeMb);
+      ranked = this.rank(releases, artist, title, indexers, settings.preferredFormat, settings.maxReleaseSizeMb, settings.audioOnly);
       if (ranked.some((r) => !r.rejection)) break; // good results already; don't hammer indexers
     }
     const key = trackKey(artist, title);
@@ -341,11 +349,12 @@ export class Popularr {
     return { results, errors: [...new Set(errors)] };
   }
 
-  private rank(releases: Release[], artist: string, title: string, indexers: Provider[], preferredFormat: 'flac' | 'mp3' | 'any', maxReleaseSizeMb: number) {
+  private rank(releases: Release[], artist: string, title: string, indexers: Provider[], preferredFormat: 'flac' | 'mp3' | 'any', maxReleaseSizeMb: number, audioOnly: boolean) {
     // Minimum seeders is configured per torrent indexer.
     return rankReleases(releases, { artist, title }, (r) => ({
       preferredFormat,
       maxReleaseSizeMb,
+      audioOnly,
       minSeeders: Number(indexers.find((i) => i.id === r.indexerId)?.settings.minSeeders ?? 1) || 0,
     }));
   }
@@ -429,7 +438,13 @@ export class Popularr {
     if (!Popularr.needsSearch(state)) return { reason: `Skipped (${state.status})` };
     const { results, errors } = await this.searchReleases(artist, title);
     const min = getGeneral(this.db).minAutoGrabScore;
-    const best = results.find((r) => !r.rejection && r.score >= min);
+    // Never auto-pick a release that already turned out to contain only video for this song.
+    const videoOnly = new Set(
+      (this.db.prepare('SELECT * FROM grabs WHERE track_key = ?').all(key) as GrabRow[])
+        .filter(isVideoOnlyGrab)
+        .map((g) => g.release_title.toLowerCase()),
+    );
+    const best = results.find((r) => !r.rejection && r.score >= min && !videoOnly.has(r.title.toLowerCase()));
     if (!best) {
       if (errors.length && !results.length) throw new Error(errors.join('; '));
       const accepted = results.filter((r) => !r.rejection).length;

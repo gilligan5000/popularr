@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 
 export const KEYS = { newznab: 'nzb-secret-key-123', torznab: 'tor-secret-key-456', sab: 'sab-secret-key-789', plex: 'plex-token-abc', qbitUser: 'admin', qbitPass: 'qbit-pass-xyz' };
 
-export interface MockRelease { id: string; title: string; size: number; seeders?: number }
+export interface MockRelease { id: string; title: string; size: number; seeders?: number; categories?: number[] }
 
 export const USENET: MockRelease[] = [
   { id: 'u1', title: 'Bobby_Helms-Jingle_Bell_Rock-SINGLE-WEB-FLAC-2016', size: 30_000_000 },
@@ -15,6 +15,8 @@ export const USENET: MockRelease[] = [
   { id: 'u3', title: 'Bobby Helms - Jingle Bell Rock MP3 320', size: 9_000_000 },
   { id: 'u4', title: 'Various Artists - Christmas Hits Collection Jingle Bell Rock Bobby Helms', size: 900_000_000 },
 ];
+/** Extra Newznab items tests can add (ids must start with "u"). Empty by default. */
+export const EXTRA_USENET: MockRelease[] = [];
 export const TORRENT: MockRelease[] = [
   { id: 't1', title: 'Brenda Lee - Rockin Around The Christmas Tree (Single) [FLAC]', size: 25_000_000, seeders: 40 },
   { id: 't2', title: 'Brenda Lee - Rockin Around The Christmas Tree [MP3 128kbps]', size: 3_000_000, seeders: 2 },
@@ -32,7 +34,7 @@ function rss(base: string, items: MockRelease[], torznab: boolean): string {
 ${items.map((r) => `<item><title>${r.title.replace(/&/g, '&amp;')}</title><guid>${r.id}</guid>
 <link>${base}/dl/${r.id}?apikey=${torznab ? KEYS.torznab : KEYS.newznab}</link><pubDate>Mon, 21 Dec 2026 10:00:00 +0000</pubDate>
 <enclosure url="${base}/dl/${r.id}?apikey=${torznab ? KEYS.torznab : KEYS.newznab}" length="${r.size}" type="${torznab ? 'application/x-bittorrent' : 'application/x-nzb'}"/>
-<${ns}:attr name="category" value="3000"/><${ns}:attr name="size" value="${r.size}"/>
+${(r.categories ?? [3000]).map((c) => `<${ns}:attr name="category" value="${c}"/>`).join('')}<${ns}:attr name="size" value="${r.size}"/>
 ${torznab ? `<torznab:attr name="seeders" value="${r.seeders ?? 0}"/><torznab:attr name="peers" value="${(r.seeders ?? 0) + 3}"/>` : ''}
 </item>`).join('\n')}
 </channel></rss>`;
@@ -77,7 +79,7 @@ export async function startMocks(port = 0): Promise<MockState> {
           return send(200, `<?xml version="1.0"?><caps><server title="Mock ${torznab ? 'Torznab' : 'Newznab'}"/><searching><search available="yes"/></searching></caps>`, 'application/xml');
         }
         const q = words(u.searchParams.get('q') ?? '');
-        const items = (torznab ? TORRENT : USENET).filter((r) => q.every((w) => words(r.title).includes(w)));
+        const items = (torznab ? TORRENT : [...USENET, ...EXTRA_USENET]).filter((r) => q.every((w) => words(r.title).includes(w)));
         return send(200, rss(base, items, torznab), 'application/rss+xml');
       }
       if (p.startsWith('/dl/')) {

@@ -5,6 +5,8 @@ export interface ScorePrefs {
   preferredFormat: 'flac' | 'mp3' | 'any';
   maxReleaseSizeMb: number;
   minSeeders: number;
+  /** Reject video releases (music videos etc.). */
+  audioOnly?: boolean;
 }
 
 export interface ScoredRelease extends Release {
@@ -43,6 +45,48 @@ export function detectFormat(title: string): ScoredRelease['format'] {
   return 'unknown';
 }
 
+/** Newznab/Torznab categories that mean video: 3020 (Audio/Video), 2xxx (Movies), 5xxx (TV). */
+function isVideoCategory(c: number): boolean {
+  return c === 3020 || (c >= 2000 && c <= 2999) || (c >= 5000 && c <= 5999);
+}
+
+// Matched against normalised words, so "h.264" is "h 264" and "WEB-DL" is "web dl".
+const STRONG_VIDEO =
+  / (mkv|mp4|avi|m2ts|webm|x264|x265|h264|h 264|h265|h 265|hevc|xvid|480p|720p|1080i|1080p|2160p|web dl|webdl|webrip|web rip|bluray|blu ray|bdrip|hdtv|dvdrip|mvid|music video|music videos) /;
+// Only counts when the release name doesn't also state an audio format.
+const WEAK_VIDEO = / (official video|official music video|video clip|videoclip|official clip|lyric video|lyrics video|vevo) /;
+
+function removePhrase(tokens: string[], phrase: string[]): string[] {
+  if (!phrase.length) return tokens;
+  const out: string[] = [];
+  for (let i = 0; i < tokens.length; ) {
+    if (phrase.every((w, j) => tokens[i + j] === w)) i += phrase.length;
+    else out.push(tokens[i++]);
+  }
+  return out;
+}
+
+/**
+ * Why a release looks like a video, or null. Words that belong to the wanted
+ * artist/title ("Video Games", "Video Killed the Radio Star") are ignored.
+ */
+export function detectVideo(release: Pick<Release, 'title' | 'categories'>, wanted: { artist: string; title: string }): string | null {
+  const cat = (release.categories ?? []).find(isVideoCategory);
+  if (cat !== undefined) return `category ${cat}`;
+  const tk = titleKeys(wanted.title);
+  let rest = words(release.title);
+  const phrases = [tk.full, tk.base, normalizeText(wanted.artist), ...splitArtists(wanted.artist)]
+    .map((p) => p.split(' ').filter(Boolean))
+    .sort((a, b) => b.length - a.length);
+  for (const p of phrases) rest = removePhrase(rest, p);
+  const text = ` ${rest.join(' ')} `;
+  const strong = STRONG_VIDEO.exec(text);
+  if (strong) return `"${strong[1]}" in name`;
+  const weak = WEAK_VIDEO.exec(text);
+  if (weak && detectFormat(text) === 'unknown') return `"${weak[1]}" in name and no audio format`;
+  return null;
+}
+
 export function scoreRelease(release: Release, wanted: { artist: string; title: string }, prefs: ScorePrefs): ScoredRelease {
   const reasons: string[] = [];
   let rejection: string | null = null;
@@ -60,6 +104,11 @@ export function scoreRelease(release: Release, wanted: { artist: string; title: 
   const primaryOk = containsAll(rel, primaryWords);
   const anyArtistOk = primaryOk || artists.some((a) => containsAll(rel, a.split(' ')));
   if (!rejection && !anyArtistOk) rejection = 'Artist not found in release name';
+
+  if (!rejection && prefs.audioOnly) {
+    const video = detectVideo(release, wanted);
+    if (video) rejection = `Video release (${video}), audio only is on`;
+  }
 
   if (!rejection) {
     const wantedVariants = new Set(tk.variants);

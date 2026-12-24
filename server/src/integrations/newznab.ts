@@ -65,7 +65,9 @@ export function parseNewznabXml(xml: string, indexer: Pick<Provider, 'id' | 'nam
       indexerName: indexer.name,
       seeders,
       peers,
-      categories: (attrs.category ?? []).map(Number).filter(Number.isFinite),
+      // All category attributes, plus plain <category>3020</category> elements some feeds use instead.
+      categories: [...new Set([...(attrs.category ?? []), ...asArray(item.category).map((c) => text(c))]
+        .filter((c) => /^\d+$/.test(c.trim())).map(Number))],
     } satisfies Release;
   }).filter((r: Release) => r.title && r.downloadUrl);
 }
@@ -91,6 +93,10 @@ export async function testIndexer(p: Provider): Promise<string> {
 
 export async function searchIndexer(p: Provider, query: string, limit = 100): Promise<Release[]> {
   const s = p.settings as { categories?: string };
+  // The categories are sent exactly as configured. The default (3000,3010,3040) includes the parent
+  // Audio category 3000, which also covers 3020 Audio/Video. It is kept on purpose: many indexers tag
+  // music only with 3000, so narrowing it would lose real audio results. Video results are rejected
+  // during scoring instead (see detectVideo in search/scoring.ts).
   const xml = await httpText(
     apiUrl(p, { t: 'search', q: query, cat: s.categories || '3000', limit: String(limit), extended: '1' }),
     { timeoutMs: 30000 },

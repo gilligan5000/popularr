@@ -63,3 +63,50 @@ describe('buildQueries', () => {
     expect(buildQueries('Shaboozey', 'A Bar Song (Tipsy)')).toEqual(['shaboozey a bar song tipsy', 'shaboozey a bar song']);
   });
 });
+
+describe('audio only', () => {
+  const on = { ...prefs, audioOnly: true };
+  const lana = { artist: 'Lana Del Rey', title: 'Video Games' };
+  const buggles = { artist: 'The Buggles', title: 'Video Killed the Radio Star' };
+
+  it('rejects video containers, resolutions and codecs, even with an audio codec', () => {
+    for (const t of [
+      'Mariah Carey - All I Want For Christmas Is You.mkv',
+      'Mariah.Carey-All.I.Want.For.Christmas.Is.You-1080p-x264-FLAC-MVID',
+      'Mariah Carey - All I Want For Christmas Is You 720p WEB-DL H.264 AAC',
+      'Mariah Carey - All I Want For Christmas Is You (Music Video) BluRay',
+    ]) {
+      expect(scoreRelease(rel(t), wanted, on).rejection, t).toMatch(/^Video release \(.+\), audio only is on$/);
+    }
+  });
+
+  it('rejects video categories, including when several categories are given', () => {
+    expect(scoreRelease(rel('Mariah Carey - All I Want For Christmas Is You', { categories: [3020] }), wanted, on).rejection).toMatch(/category 3020/);
+    expect(scoreRelease(rel('Mariah Carey - All I Want For Christmas Is You', { categories: [3000, 5040] }), wanted, on).rejection).toMatch(/category 5040/);
+    expect(scoreRelease(rel('Mariah Carey - All I Want For Christmas Is You FLAC', { categories: [3000, 3040] }), wanted, on).rejection).toBeNull();
+  });
+
+  it('accepts songs whose own name contains "video"', () => {
+    expect(scoreRelease(rel('The Buggles - Video Killed The Radio Star (1979) FLAC'), buggles, on).rejection).toBeNull();
+    expect(scoreRelease(rel('Buggles - Video Killed the Radio Star MP3 320'), buggles, on).rejection).toBeNull();
+    expect(scoreRelease(rel('Lana Del Rey - Video Games [FLAC]'), lana, on).rejection).toBeNull();
+    expect(scoreRelease(rel('Lana_Del_Rey-Video_Games-SINGLE-WEB-2011-MP3'), lana, on).rejection).toBeNull();
+  });
+
+  it('accepts WEB audio scene releases and plain years/DVD in names', () => {
+    expect(scoreRelease(rel('Mariah_Carey-All_I_Want_For_Christmas_Is_You-WEB-2019-GRP'), wanted, on).rejection).toBeNull();
+    expect(scoreRelease(rel('Mariah Carey - All I Want For Christmas Is You (DVD Edition Single) MP3'), wanted, on).rejection).toBeNull();
+  });
+
+  it('"Official Video" is only rejected when no audio format is stated', () => {
+    expect(scoreRelease(rel('Lana Del Rey - Video Games (Official Video)'), lana, on).rejection).toMatch(/official video.*no audio format/);
+    expect(scoreRelease(rel('Lana Del Rey - Video Games (Official Video) MP3 320'), lana, on).rejection).toBeNull();
+    expect(scoreRelease(rel('Lana Del Rey - Video Games (Official Video) [FLAC]'), lana, on).rejection).toBeNull();
+  });
+
+  it('allows video when the setting is off', () => {
+    const off = { ...prefs, audioOnly: false };
+    expect(scoreRelease(rel('Mariah Carey - All I Want For Christmas Is You 1080p x264.mkv'), wanted, off).rejection).toBeNull();
+    expect(scoreRelease(rel('Mariah Carey - All I Want For Christmas Is You', { categories: [3020] }), wanted, prefs).rejection).toBeNull();
+  });
+});

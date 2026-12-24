@@ -11,6 +11,8 @@ export interface GeneralSettings {
   /** Delay between tracks when running "Search all missing". */
   searchDelaySeconds: number;
   preferredFormat: 'flac' | 'mp3' | 'any';
+  /** Reject music videos and other video releases when choosing what to download. */
+  audioOnly: boolean;
   /** Results scoring below this are never auto-grabbed. */
   minAutoGrabScore: number;
   maxReleaseSizeMb: number;
@@ -25,6 +27,7 @@ export const DEFAULT_SETTINGS: GeneralSettings = {
   libraryScanHours: 6,
   searchDelaySeconds: 5,
   preferredFormat: 'any',
+  audioOnly: true,
   minAutoGrabScore: 50,
   maxReleaseSizeMb: 1500,
   regrabAfterDays: 14,
@@ -63,6 +66,7 @@ export function saveGeneral(db: DB, input: Partial<GeneralSettings>): GeneralSet
     preferredFormat: ['flac', 'mp3', 'any'].includes(String(input.preferredFormat))
       ? (input.preferredFormat as GeneralSettings['preferredFormat'])
       : cur.preferredFormat,
+    audioOnly: typeof input.audioOnly === 'boolean' ? input.audioOnly : cur.audioOnly,
     minAutoGrabScore: num(input.minAutoGrabScore ?? cur.minAutoGrabScore, cur.minAutoGrabScore, 0, 1000),
     maxReleaseSizeMb: num(input.maxReleaseSizeMb ?? cur.maxReleaseSizeMb, cur.maxReleaseSizeMb, 10, 100000),
     regrabAfterDays: num(input.regrabAfterDays ?? cur.regrabAfterDays, cur.regrabAfterDays, 1, 365),

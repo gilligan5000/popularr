@@ -27,6 +27,7 @@ Popularr works like the *arr apps you already know, but it is organised around *
 - **Search**
   - **Automatic search** grabs the best-scoring release.
   - **Interactive search** lists every result with its score and rejection reasons, and you pick one.
+  - **Audio only** (Settings > General, on by default): music videos and other video releases are skipped, so only audio is grabbed.
   - **Search all missing**, either for one chart or for all monitored charts. It is rate-limited (configurable delay between songs), skips songs that are already on disk, grabbed or downloading, shows live progress in the sidebar, and can be cancelled.
 - **Integrations** (Settings, each with a *Test* button):
   - Indexers: **Newznab** (Usenet) and **Torznab** (torrents), for example through Prowlarr or Jackett.
@@ -162,7 +163,8 @@ For each song Popularr queries all enabled indexers, using the primary artist pl
   - it is an unwanted version (karaoke, live, instrumental, cover, remix, … unless the chart song itself is that version);
   - it is a large compilation or discography;
   - it is too big (configurable);
-  - a torrent has no seeders.
+  - a torrent has no seeders;
+  - *Audio only* is on and it looks like a video: category 3020 (Audio/Video), 2000–2999 (Movies) or 5000–5999 (TV); a name with `mkv`, `mp4`, `avi`, `m2ts`, `webm`, `x264`/`x265`, `h.264`/`h.265`, `hevc`, `xvid`, `480p`–`2160p`, `WEB-DL`, `WEBRip`, `BluRay`, `BDRip`, `HDTV`, `DVDRip`, `MVID` or `music video` (even next to `FLAC`); or `Official Video`/`Lyric Video`/`Video Clip` without an audio format such as MP3 or FLAC. Words in the song's own artist or title ("Video Games", "Video Killed the Radio Star") never count, and plain `WEB`, `video`, `DVD` or a year are fine.
 - **Scored** on:
   - title and artist match quality;
   - single vs. album;
@@ -170,6 +172,8 @@ For each song Popularr queries all enabled indexers, using the primary artist pl
   - size, seeders and age.
 
 Automatic search only grabs a release whose score reaches the configured minimum. The same song is never grabbed twice while a grab is pending. A song can be grabbed again after *N* days (configurable) if it never shows up in the library. Usenet releases go to SABnzbd and torrents go to qBittorrent, by priority.
+
+Interactive search still shows rejected video releases with the reason, and you can grab one anyway. Indexer categories are sent exactly as configured; the default `3000,3010,3040` keeps the parent Audio category because many indexers tag music only with 3000, and video results in it are rejected by the rules above. A release can only be judged by its name and category, so a video with a neutral name (for example `Artist - Title`) can still be downloaded. If a finished download contains only video files, it is not imported, Activity says *Video only*, the files are left alone, and automatic search will not pick that release again for the song (it keeps looking for another one).
 
 ## Adding a chart provider
 
