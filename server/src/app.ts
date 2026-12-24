@@ -28,7 +28,12 @@ export function createApp(core: Popularr) {
   const webDir = core.config.webDir;
   if (fs.existsSync(path.join(webDir, 'index.html'))) {
     app.use(express.static(webDir, { index: false, maxAge: '1h' }));
-    app.get(/.*/, (_req, res) => res.sendFile(path.join(webDir, 'index.html')));
+    // Missing files (anything with an extension, e.g. /favicon.ico) get a real 404 instead of the HTML page,
+    // which browsers would otherwise show as a broken image.
+    app.get(/.*/, (req, res) => {
+      if (/\.[a-z0-9]{2,5}$/i.test(req.path)) return res.status(404).type('text').send('Not found');
+      res.sendFile(path.join(webDir, 'index.html'));
+    });
   } else {
     app.get('/', (_req, res) => res.type('text').send('Popularr API is running. Frontend build not found.'));
   }
@@ -37,6 +42,7 @@ export function createApp(core: Popularr) {
   app.use((err: Error & { status?: number; type?: string }, req: Request, res: Response, _next: NextFunction) => {
     const status = err instanceof HttpStatusError ? err.status : err.type === 'entity.parse.failed' ? 400 : err.status && err.status < 500 ? err.status : 400;
     if (status >= 500) log.error(err);
+    else if ((err as NodeJS.ErrnoException).code === 'EACCES') log.warn(`Cannot read ${req.path}: ${err.message}`);
     else log.debug(`${req.method} ${req.path}: ${err.message}`);
     res.status(status).json({ error: err.message });
   });

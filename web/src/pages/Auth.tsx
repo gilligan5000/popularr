@@ -1,3 +1,4 @@
+import logoUrl from '../assets/logo.svg?inline';
 import { useState } from 'react';
 import { post } from '../api';
 
@@ -26,7 +27,7 @@ export function AuthPage({ setup, onDone }: { setup: boolean; onDone: () => void
   return (
     <div className="auth-page">
       <form className="auth-box" onSubmit={submit}>
-        <div className="brand"><img src="/logo.svg" alt="" />Popularr</div>
+        <div className="brand"><img src={logoUrl} alt="" />Popularr</div>
         {setup && <div className="alert info">Welcome! Create the administrator account that protects this Popularr instance.</div>}
         {error && <div className="alert error">{error}</div>}
         <input className="input" placeholder="Username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />

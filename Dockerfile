@@ -35,6 +35,8 @@ COPY --from=build /src/server/dist ./dist
 COPY --from=build /src/web/dist /app/web/dist
 # /config is sticky + world-writable so any PUID:PGID (compose `user:`) can create its database there:
 # a fresh named volume copies this mode, and with cap_drop ALL no entrypoint chown is possible.
+# Make the app files readable for any PUID (a restrictive umask on the host checkout would otherwise leak into the image).
+RUN chmod -R a+rX /app/web/dist /app/server
 RUN mkdir -p /config && chown node:node /config && chmod 1777 /config
 # Runs as the unprivileged "node" user (uid 1000) unless overridden with `user:` in docker-compose.
 USER node

@@ -1,3 +1,4 @@
+import logoUrl from './assets/logo.svg?inline';
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Activity, BarChart3, ListMusic, LogOut, Search, Server, Settings as SettingsIcon, Library as LibraryIcon, TriangleAlert, Loader } from 'lucide-react';
@@ -123,7 +124,7 @@ function Header({ username, onLogout }: { username: string | null; onLogout: () 
   const [q, setQ] = useState('');
   return (
     <header className="header">
-      <NavLink to="/" className="logo"><img src="/logo.svg" alt="" />Popularr</NavLink>
+      <NavLink to="/" className="logo"><img src={logoUrl} alt="" />Popularr</NavLink>
       <form className="search" onSubmit={(e) => { e.preventDefault(); navigate(`/library?q=${encodeURIComponent(q)}`); }}>
         <Search size={16} />
         <input placeholder="Search your library" value={q} onChange={(e) => setQ(e.target.value)} />
