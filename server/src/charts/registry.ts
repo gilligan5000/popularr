@@ -1,6 +1,9 @@
 import type { ChartProvider } from './types.js';
 import { BillboardProvider } from './billboard.js';
 import { AppleMusicProvider } from './apple.js';
+import { RollingStoneProvider } from './rollingstone.js';
+import { PitchforkProvider } from './pitchfork.js';
+import { GrammyProvider } from './grammy.js';
 
 /** Register new list providers here. */
 const providers = new Map<string, ChartProvider>();
@@ -21,3 +24,6 @@ export function listProviders(): ChartProvider[] {
 
 registerProvider(new BillboardProvider());
 registerProvider(new AppleMusicProvider());
+registerProvider(new RollingStoneProvider());
+registerProvider(new PitchforkProvider());
+registerProvider(new GrammyProvider());

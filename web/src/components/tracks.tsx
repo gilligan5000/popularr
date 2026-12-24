@@ -69,7 +69,16 @@ function statusText(t: Track): string {
   return `${STATUS_LABEL[t.status]}${t.status === 'downloading' && t.grab?.progress != null ? ` ${Math.round(t.grab.progress)}%` : ''}`;
 }
 
-export function TrackCard({ t, onChanged, onInteractive }: { t: Track; onChanged: () => void; onInteractive: (t: Track) => void }) {
+/** How a chart's position numbers should be read: unranked lists show page order, non-weekly lists have no movement. */
+export interface ListMode { ranked?: boolean; movement?: boolean }
+
+function RankText({ t, mode }: { t: Track; mode?: ListMode }) {
+  if (!t.onChart) return <>–</>;
+  if (mode?.ranked === false) return <span className="muted" title="Page order on the source (not a ranking)">{t.rank}</span>;
+  return <>{t.rank}</>;
+}
+
+export function TrackCard({ t, onChanged, onInteractive, mode }: { t: Track; onChanged: () => void; onInteractive: (t: Track) => void; mode?: ListMode }) {
   const { busy, autoSearch, toggleMonitor } = useTrackActions(t, onChanged);
   const missing = t.status === 'missing' || t.status === 'failed';
   const cls = ['card', 'track-card', missing ? 'missing' : '', !t.onChart ? 'dropped' : '', !t.monitored ? 'unmonitored' : ''].filter(Boolean).join(' ');
@@ -79,8 +88,8 @@ export function TrackCard({ t, onChanged, onInteractive }: { t: Track; onChanged
     <div className={cls}>
       <div className="art" style={t.imageUrl ? { backgroundImage: `url("${t.imageUrl}")` } : undefined}>
         {!t.imageUrl && <div className="noart"><Music size={48} /></div>}
-        <div className="rank">{t.onChart ? t.rank : '–'}</div>
-        <Movement t={t} />
+        <div className="rank"><RankText t={t} mode={mode} /></div>
+        {mode?.movement !== false && <Movement t={t} />}
         <div className={`status-icon bg-${t.status}`} title={`${STATUS_LABEL[t.status]} · ${tip}`}><StatusIcon status={t.status} /></div>
         <div className="actions">
           <button title="Automatic search" onClick={autoSearch} disabled={busy || t.status === 'available'}>
@@ -110,7 +119,7 @@ export function TrackCard({ t, onChanged, onInteractive }: { t: Track; onChanged
 }
 
 /** Compact list view of a chart: one row per song. */
-export function TrackTable({ tracks, onChanged, onInteractive }: { tracks: Track[]; onChanged: () => void; onInteractive: (t: Track) => void }) {
+export function TrackTable({ tracks, onChanged, onInteractive, mode }: { tracks: Track[]; onChanged: () => void; onInteractive: (t: Track) => void; mode?: ListMode }) {
   return (
     <div className="track-table-wrap">
       <table className="table track-table">
@@ -127,20 +136,20 @@ export function TrackTable({ tracks, onChanged, onInteractive }: { tracks: Track
             <th className="col-actions"></th>
           </tr>
         </thead>
-        <tbody>{tracks.map((t) => <TrackRow key={t.id} t={t} onChanged={onChanged} onInteractive={onInteractive} />)}</tbody>
+        <tbody>{tracks.map((t) => <TrackRow key={t.id} t={t} onChanged={onChanged} onInteractive={onInteractive} mode={mode} />)}</tbody>
       </table>
     </div>
   );
 }
 
-function TrackRow({ t, onChanged, onInteractive }: { t: Track; onChanged: () => void; onInteractive: (t: Track) => void }) {
+function TrackRow({ t, onChanged, onInteractive, mode }: { t: Track; onChanged: () => void; onInteractive: (t: Track) => void; mode?: ListMode }) {
   const { busy, autoSearch, toggleMonitor } = useTrackActions(t, onChanged);
   const tip = trackTip(t);
   const cls = [!t.onChart ? 'dropped' : '', !t.monitored ? 'unmonitored' : ''].filter(Boolean).join(' ') || undefined;
   return (
     <tr className={cls}>
-      <td className="num">{t.onChart ? t.rank : '–'}</td>
-      <td className="col-move">{t.onChart ? <Movement t={t} /> : <span className="muted" style={{ fontSize: 11 }}>out</span>}</td>
+      <td className="num"><RankText t={t} mode={mode} /></td>
+      <td className="col-move">{t.onChart ? mode?.movement !== false && <Movement t={t} /> : <span className="muted" style={{ fontSize: 11 }}>out</span>}</td>
       <td className="col-art">
         <div className="mini-art" style={t.imageUrl ? { backgroundImage: `url("${t.imageUrl}")` } : undefined}>{!t.imageUrl && <Music size={16} />}</div>
       </td>

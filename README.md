@@ -13,6 +13,10 @@ Popularr works like the *arr apps you already know, but it is organised around *
 - **Chart sources, each managed on its own**
   - **Billboard**: the Hot 100 and 100+ song charts from the [top charts / genre pages](https://www.billboard.com/charts/genre/top-charts/), plus any chart slug you enter yourself.
   - **Apple Music Top Songs** for many countries.
+  - **Rolling Stone**: 500 Greatest Songs of All Time, Best Songs of the 21st Century and the yearly best-songs lists.
+  - **Pitchfork**: Best New Tracks (unranked, page order) and the yearly and 2020s best-songs lists.
+  - **GRAMMY Awards**: the latest song nominees and winners, plus each song, record and performance category (unranked, page order). Album-only categories are left out.
+  - Fixed and yearly lists are labelled as such and refresh rarely (weekly or monthly). Official Charts Company and Genius are not offered because they block server-side requests.
   - A small provider interface (`server/src/charts/types.ts`) makes it easy to add more list sources.
 - **Visual chart pages**
   - A card grid showing rank, artwork, artist, title, movement (▲ / ▼ / NEW), peak and weeks on chart, or a compact **list view** (rank, movement, artwork, title, artist, peak/weeks, status, file format, actions). The toggle is remembered per browser.

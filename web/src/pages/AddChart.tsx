@@ -6,7 +6,17 @@ import { api, post, type ChartDetail } from '../api';
 import { useToast } from '../components/common';
 
 interface Source { id: string; name: string; description: string; allowCustomKey: boolean; customKeyHint?: string }
-interface ChartDef { key: string; name: string; category: string; description?: string }
+interface ChartDef {
+  key: string; name: string; category: string; description?: string;
+  kind?: 'daily' | 'weekly' | 'rolling' | 'yearly' | 'fixed'; ranked?: boolean; defaultRefreshHours?: number;
+}
+
+const KIND_LABEL: Record<string, string> = { fixed: 'Fixed list', yearly: 'Yearly list', rolling: 'Updated often' };
+
+function refreshText(h?: number): string | null {
+  if (!h) return null;
+  return h % 24 === 0 ? `refreshes every ${h / 24} day${h === 24 ? '' : 's'}` : `refreshes every ${h} hours`;
+}
 
 export function AddChartPage() {
   const { charts, reloadCharts } = useApp();
@@ -105,7 +115,14 @@ export function AddChartPage() {
                 <div key={c.key} className={`catalog-item${id ? ' added' : ''}`}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ color: '#eee' }}>{c.name}</div>
-                    <div className="muted" style={{ fontSize: 11 }}>{c.key}</div>
+                    {(c.kind && KIND_LABEL[c.kind]) || c.ranked === false ? (
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', margin: '3px 0' }}>
+                        {c.kind && KIND_LABEL[c.kind] && <span className="label" title={refreshText(c.defaultRefreshHours) ?? undefined}>{KIND_LABEL[c.kind]}</span>}
+                        {c.ranked === false && <span className="label" title="The source does not rank this list; songs keep page order">Unranked</span>}
+                      </div>
+                    ) : null}
+                    {c.description && <div className="muted" style={{ fontSize: 11 }}>{c.description}</div>}
+                    <div className="muted" style={{ fontSize: 11 }}>{c.key}{refreshText(c.defaultRefreshHours) ? ` · ${refreshText(c.defaultRefreshHours)}` : ''}</div>
                   </div>
                   {id
                     ? <button className="btn small" onClick={() => navigate(`/chart/${id}`)}><Check size={13} />Added</button>

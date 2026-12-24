@@ -26,6 +26,11 @@ export interface Track {
 export interface ChartSummary {
   id: number;
   provider: string;
+  providerName?: string;
+  /** null = regular chart (weekly/daily). */
+  listKind?: 'daily' | 'weekly' | 'rolling' | 'yearly' | 'fixed' | null;
+  /** False when the source does not rank the list (songs keep page order). */
+  ranked?: boolean;
   key: string;
   name: string;
   category: string | null;

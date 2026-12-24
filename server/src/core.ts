@@ -12,6 +12,8 @@ import { addNzb, sabStatus, type ClientItemStatus } from './integrations/sabnzbd
 import { addTorrent, qbitStatus } from './integrations/qbittorrent.js';
 import { buildQueries, rankReleases, type ScoredRelease } from './search/scoring.js';
 import { chartTracks, getChart, listChartRows, type ChartRow, type ChartTrackRow } from './charts/service.js';
+import { getProvider as getChartProvider } from './charts/registry.js';
+import type { ChartKind } from './charts/types.js';
 import { httpFetch, sleep } from './util/http.js';
 import { trackKey } from './util/normalize.js';
 import { importDownload, VIDEO_ONLY_PREFIX, type ImportResult } from './files/importer.js';
@@ -256,6 +258,17 @@ export class Popularr {
     };
   }
 
+  /** Source name, list type and whether the list is ranked (unknown providers: plain weekly chart). */
+  chartMeta(c: ChartRow): { providerName: string; listKind: ChartKind | null; ranked: boolean } {
+    try {
+      const p = getChartProvider(c.provider);
+      const meta = p.chartMeta?.(c.chart_key);
+      return { providerName: p.name, listKind: meta?.kind ?? null, ranked: meta?.ranked ?? true };
+    } catch {
+      return { providerName: c.provider, listKind: null, ranked: true };
+    }
+  }
+
   chartSummary(c: ChartRow) {
     const tracks = this.decorate(chartTracks(this.db, c.id));
     const on = tracks.filter((t) => t.onChart);
@@ -264,6 +277,7 @@ export class Popularr {
       ...this.chartSchedule(c),
       id: c.id,
       provider: c.provider,
+      ...this.chartMeta(c),
       key: c.chart_key,
       name: c.name,
       category: c.category,

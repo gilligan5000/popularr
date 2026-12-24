@@ -4,7 +4,7 @@ import { Bookmark, BookmarkX, Eraser, FolderSync, History, LayoutGrid, List, Pen
 import { useApp } from '../App';
 import { api, del, post, put, type ChartDetail, type Schedule, type Track } from '../api';
 import { Loading, Modal, ToolbarButton, usePoll, useToast } from '../components/common';
-import { InteractiveSearch, Legend, TrackCard, TrackTable } from '../components/tracks';
+import { InteractiveSearch, Legend, TrackCard, TrackTable, type ListMode } from '../components/tracks';
 import { OrganizeModal } from '../components/organize';
 import { ScheduleEditor } from '../components/schedule';
 import { formatDate, timeAgo } from '../format';
@@ -82,6 +82,8 @@ export function ChartDetailPage() {
   const showHistory = async () => setHistory(await api(`/charts/${chart.id}/history`));
 
   const s = chart.stats;
+  // Week-to-week movement only makes sense for regular charts.
+  const mode: ListMode = { ranked: chart.ranked !== false, movement: !chart.listKind || chart.listKind === 'weekly' || chart.listKind === 'daily' };
   const pct = (n: number) => `${s.total ? (n / s.total) * 100 : 0}%`;
   const cover = chart.coverUrl ? { backgroundImage: `url("${chart.coverUrl}")` } : undefined;
 
@@ -109,9 +111,14 @@ export function ChartDetailPage() {
           <div className="poster" style={cover} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <h1>{chart.name}</h1>
-            <div className="sub">{chart.provider === 'billboard' ? 'Billboard' : chart.provider}{chart.category ? ` · ${chart.category}` : ''}</div>
+            <div className="sub">{chart.providerName ?? chart.provider}{chart.category ? ` · ${chart.category}` : ''}</div>
             <div className="labels">
-              <span className="label">Week of {formatDate(chart.chartDate)}</span>
+              {chart.listKind === 'fixed' || chart.listKind === 'yearly'
+                ? <span className="label" title="This list does not change weekly">{chart.listKind === 'fixed' ? 'Fixed list' : 'Yearly list'}</span>
+                : chart.listKind === 'rolling'
+                  ? <span className="label">Updated {formatDate(chart.chartDate)}</span>
+                  : <span className="label">Week of {formatDate(chart.chartDate)}</span>}
+              {chart.ranked === false && <span className="label" title="The source does not rank this list; songs are shown in page order">Unranked · page order</span>}
               <span className="label" title={`Last run: ${chart.lastRunText}`}>Refreshed {timeAgo(chart.lastRefreshedAt)} · {chart.scheduleText}</span>
               <span className="label" title={`Times in ${chart.timezone}`}>Next: {chart.nextRunText}{chart.nextRunAt ? ` (${chart.timezone})` : ''}</span>
               <span className="label">{s.total} songs</span>
@@ -142,19 +149,19 @@ export function ChartDetailPage() {
 
         {onChart.length === 0 && dropped.length === 0 && <div className="empty">No songs match this filter</div>}
         {view === 'list' ? (
-          onChart.length > 0 && <TrackTable tracks={onChart} onChanged={changed} onInteractive={setInteractive} />
+          onChart.length > 0 && <TrackTable tracks={onChart} onChanged={changed} onInteractive={setInteractive} mode={mode} />
         ) : (
           <div className="track-grid">
-            {onChart.map((t) => <TrackCard key={t.id} t={t} onChanged={changed} onInteractive={setInteractive} />)}
+            {onChart.map((t) => <TrackCard key={t.id} t={t} onChanged={changed} onInteractive={setInteractive} mode={mode} />)}
           </div>
         )}
 
         {dropped.length > 0 && (
           <>
             <div className="section-title">Fell off the chart <span className="muted" style={{ fontSize: 13 }}>({dropped.length})</span><span className="line" /></div>
-            {view === 'list' ? <TrackTable tracks={dropped} onChanged={changed} onInteractive={setInteractive} /> : (
+            {view === 'list' ? <TrackTable tracks={dropped} onChanged={changed} onInteractive={setInteractive} mode={mode} /> : (
               <div className="track-grid">
-                {dropped.map((t) => <TrackCard key={t.id} t={t} onChanged={changed} onInteractive={setInteractive} />)}
+                {dropped.map((t) => <TrackCard key={t.id} t={t} onChanged={changed} onInteractive={setInteractive} mode={mode} />)}
               </div>
             )}
           </>
@@ -213,7 +220,7 @@ function EditChart({ chart, onClose, onSaved }: { chart: ChartDetail; onClose: (
           <div className="help">Billboard publishes new charts once a week (on Tuesdays, dated the following Saturday), so weekly or every-other-week is plenty. A scheduled run refreshes the chart and then rescans your library for matches. Runs missed while Popularr was off happen once at startup.</div>
         </div>
       </div>
-      {!schedule && <div className="form-row"><label>Refresh every (hours)</label><input className="input" type="number" min={1} max={168} value={refreshHours} onChange={(e) => setRefreshHours(Number(e.target.value))} /></div>}
+      {!schedule && <div className="form-row"><label>Refresh every (hours)</label><input className="input" type="number" min={1} max={720} value={refreshHours} onChange={(e) => setRefreshHours(Number(e.target.value))} /></div>}
       <div className="form-row"><label>Then search for missing songs</label><div><input type="checkbox" checked={searchAfterRefresh} onChange={(e) => setSearchAfterRefresh(e.target.checked)} /><div className="help">After every scheduled run, search the indexers for all missing songs of this chart. Off by default.</div></div></div>
       <div className="form-row"><label>Search new entries</label><div><input type="checkbox" checked={autoSearch} onChange={(e) => setAutoSearch(e.target.checked)} /><div className="help">Search for songs that are new on the chart after a refresh.</div></div></div>
     </Modal>

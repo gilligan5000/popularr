@@ -65,6 +65,12 @@ async function testProvider(p: Provider): Promise<string> {
   }
 }
 
+/** Refresh interval bounds: 1 hour to 30 days (long intervals suit lists that rarely change). */
+function clampRefreshHours(v: unknown): number {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.max(1, Math.min(720, n)) : 12;
+}
+
 export function apiRouter(app: Popularr): Router {
   const { db, config } = app;
   const r = Router();
@@ -179,12 +185,16 @@ export function apiRouter(app: Popularr): Router {
 
   r.post('/charts', h(async (req) => {
     const b = req.body ?? {};
+    const providerId = String(b.provider ?? '');
+    const key = String(b.key ?? '');
+    // Presets that rarely change (yearly or one-off lists) come with a longer default interval.
+    const preset = await getProvider(providerId).listCharts().then((defs) => defs.find((d) => d.key === key.trim())).catch(() => undefined);
     const chart = createChart(db, {
-      provider: String(b.provider ?? ''),
-      key: String(b.key ?? ''),
+      provider: providerId,
+      key,
       name: b.name ? String(b.name) : undefined,
       category: b.category ? String(b.category) : undefined,
-      refreshHours: b.refreshHours ? Math.max(1, Math.min(168, Number(b.refreshHours))) : 12,
+      refreshHours: b.refreshHours ? clampRefreshHours(b.refreshHours) : preset?.defaultRefreshHours ?? 12,
       autoSearch: !!b.autoSearch,
     });
     let refreshError: string | undefined;
@@ -219,7 +229,7 @@ export function apiRouter(app: Popularr): Router {
       b.name ? String(b.name).trim() : c.name,
       b.monitored === undefined ? c.monitored : b.monitored ? 1 : 0,
       b.autoSearch === undefined ? c.auto_search : b.autoSearch ? 1 : 0,
-      b.refreshHours ? Math.max(1, Math.min(168, Number(b.refreshHours))) : c.refresh_hours,
+      b.refreshHours ? clampRefreshHours(b.refreshHours) : c.refresh_hours,
       schedule,
       b.searchAfterRefresh === undefined ? c.search_after_refresh : b.searchAfterRefresh ? 1 : 0,
       c.id,
