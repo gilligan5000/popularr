@@ -1,7 +1,7 @@
 import type { Provider } from './providers.js';
-import { httpJson, joinUrl } from '../util/http.js';
+import { httpFetch, httpJson, joinUrl } from '../util/http.js';
 
-/** Read-only Plex integration: lists music libraries and their tracks. */
+/** Plex integration: lists music libraries and their tracks; can ask Plex to rescan after imports. */
 interface Settings {
   baseUrl: string;
   token: string;
@@ -78,4 +78,13 @@ export async function fetchPlexTracks(p: Provider): Promise<PlexTrack[]> {
     }
   }
   return tracks;
+}
+
+/** Ask Plex to scan its music libraries for changes (after Popularr imported or moved files). */
+export async function refreshPlexSections(p: Provider): Promise<void> {
+  const s = p.settings as unknown as Settings;
+  for (const section of await plexMusicSections(p)) {
+    const res = await httpFetch(joinUrl(s.baseUrl, `/library/sections/${section.key}/refresh`), { headers: headers(p), timeoutMs: 15000 });
+    if (!res.ok) throw new Error(`Plex refresh returned HTTP ${res.status}`);
+  }
 }

@@ -43,11 +43,13 @@ export interface MockState {
   calls: string[];
   sabAdded: Array<{ name: string; cat: string | null; body: string }>;
   qbitAdded: Array<{ body: string }>;
+  /** Paths reported for completed downloads (set by tests to exercise importing). */
+  paths: { sabStorage?: string; qbitContent: Record<string, string> };
   close: () => Promise<void>;
 }
 
 export async function startMocks(port = 0): Promise<MockState> {
-  const state = { calls: [] as string[], sabAdded: [] as MockState['sabAdded'], qbitAdded: [] as MockState['qbitAdded'] };
+  const state = { calls: [] as string[], sabAdded: [] as MockState['sabAdded'], qbitAdded: [] as MockState['qbitAdded'], paths: { qbitContent: {} } as MockState['paths'] };
   const sabQueue: string[] = [];
   const qbitTags: string[] = [];
   let base = '';
@@ -97,7 +99,7 @@ export async function startMocks(port = 0): Promise<MockState> {
           return json({ status: true, nzo_ids: [id] });
         }
         if (mode === 'queue') return json({ queue: { slots: sabQueue.slice(1).map((id) => ({ nzo_id: id, percentage: '42', status: 'Downloading' })) } });
-        if (mode === 'history') return json({ history: { slots: sabQueue.slice(0, 1).map((id) => ({ nzo_id: id, status: 'Completed' })) } });
+        if (mode === 'history') return json({ history: { slots: sabQueue.slice(0, 1).map((id) => ({ nzo_id: id, status: 'Completed', storage: state.paths.sabStorage })) } });
         return json({ status: false, error: 'unknown mode' });
       }
 
@@ -120,7 +122,7 @@ export async function startMocks(port = 0): Promise<MockState> {
           return send(200, 'Ok.');
         }
         if (p.endsWith('/torrents/info')) {
-          return json(qbitTags.map((t, i) => ({ tags: `popularr, ${t}`, progress: i === 0 ? 0.5 : 1, state: i === 0 ? 'downloading' : 'uploading' })));
+          return json(qbitTags.map((t, i) => ({ tags: `popularr, ${t}`, progress: i === 0 ? 0.5 : 1, state: i === 0 ? 'downloading' : 'uploading', content_path: state.paths.qbitContent[t] })));
         }
       }
 

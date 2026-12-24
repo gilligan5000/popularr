@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import type { DB } from './db.js';
 import { registerSecret } from './log.js';
+import { parseSchedule } from './schedule.js';
+import { validateFormat } from './files/naming.js';
 
 export interface GeneralSettings {
-  /** Extra read-only library folders (in addition to POPULARR_LIBRARY_PATHS). */
+  /** Extra library folders (in addition to POPULARR_LIBRARY_PATHS). */
   libraryPaths: string[];
   libraryScanHours: number;
   /** Delay between tracks when running "Search all missing". */
@@ -14,6 +16,8 @@ export interface GeneralSettings {
   maxReleaseSizeMb: number;
   /** Days after which a grab that never showed up in the library may be searched again. */
   regrabAfterDays: number;
+  /** Optional fixed schedule for the library scan; when set it replaces libraryScanHours. */
+  libraryScanSchedule: import('./schedule.js').Schedule | null;
 }
 
 export const DEFAULT_SETTINGS: GeneralSettings = {
@@ -24,6 +28,7 @@ export const DEFAULT_SETTINGS: GeneralSettings = {
   minAutoGrabScore: 50,
   maxReleaseSizeMb: 1500,
   regrabAfterDays: 14,
+  libraryScanSchedule: null,
 };
 
 export function getSetting<T>(db: DB, key: string): T | undefined {
@@ -61,6 +66,8 @@ export function saveGeneral(db: DB, input: Partial<GeneralSettings>): GeneralSet
     minAutoGrabScore: num(input.minAutoGrabScore ?? cur.minAutoGrabScore, cur.minAutoGrabScore, 0, 1000),
     maxReleaseSizeMb: num(input.maxReleaseSizeMb ?? cur.maxReleaseSizeMb, cur.maxReleaseSizeMb, 10, 100000),
     regrabAfterDays: num(input.regrabAfterDays ?? cur.regrabAfterDays, cur.regrabAfterDays, 1, 365),
+    libraryScanSchedule:
+      input.libraryScanSchedule === undefined ? cur.libraryScanSchedule : parseSchedule(input.libraryScanSchedule),
   };
   setSetting(db, 'general', next);
   return next;
@@ -82,4 +89,86 @@ export function regenerateApiKey(db: DB): string {
   setSetting(db, 'apiKey', key);
   registerSecret(key);
   return key;
+}
+
+export interface RemotePathMapping {
+  /** Path as reported by the download client (e.g. /data/complete). */
+  remote: string;
+  /** The same folder as seen inside Popularr's container (e.g. /downloads/complete). */
+  local: string;
+}
+
+export interface MediaSettings {
+  /** Rename/move imported files using the formats below. Off = keep the original file name. */
+  renameFiles: boolean;
+  fileFormat: string;
+  folderFormat: string;
+  /** Root folder new files go to (one of the library folders). Empty = first library folder. */
+  rootFolder: string;
+  /** Replace characters that are illegal in file names (otherwise they are removed). */
+  replaceIllegal: boolean;
+  colonReplacement: 'dash' | 'spaceDash' | 'delete';
+  /** Automatically import completed downloads grabbed by Popularr. */
+  importCompleted: boolean;
+  /** How torrent downloads are imported: hardlink (falls back to copy) keeps seeding working. */
+  torrentImportMode: 'hardlink' | 'copy';
+  remotePathMappings: RemotePathMapping[];
+  /** Ask Plex to rescan after files were imported/moved. */
+  plexRefresh: boolean;
+}
+
+export const DEFAULT_MEDIA: MediaSettings = {
+  renameFiles: true,
+  fileFormat: '{Artist Name} - {Track Title}',
+  folderFormat: '{Artist Name}/Singles',
+  rootFolder: '',
+  replaceIllegal: true,
+  colonReplacement: 'spaceDash',
+  importCompleted: true,
+  torrentImportMode: 'hardlink',
+  remotePathMappings: [],
+  plexRefresh: true,
+};
+
+export function getMedia(db: DB): MediaSettings {
+  return { ...DEFAULT_MEDIA, ...(getSetting<Partial<MediaSettings>>(db, 'media') ?? {}) };
+}
+
+export class SettingsValidationError extends Error {}
+
+export function saveMedia(db: DB, input: Partial<MediaSettings>): MediaSettings {
+  const cur = getMedia(db);
+  const str = (v: unknown, d: string) => (typeof v === 'string' ? v.trim() : d);
+  const next: MediaSettings = {
+    renameFiles: typeof input.renameFiles === 'boolean' ? input.renameFiles : cur.renameFiles,
+    fileFormat: str(input.fileFormat, cur.fileFormat),
+    folderFormat: str(input.folderFormat, cur.folderFormat),
+    rootFolder: str(input.rootFolder, cur.rootFolder),
+    replaceIllegal: typeof input.replaceIllegal === 'boolean' ? input.replaceIllegal : cur.replaceIllegal,
+    colonReplacement: ['dash', 'spaceDash', 'delete'].includes(String(input.colonReplacement))
+      ? (input.colonReplacement as MediaSettings['colonReplacement'])
+      : cur.colonReplacement,
+    importCompleted: typeof input.importCompleted === 'boolean' ? input.importCompleted : cur.importCompleted,
+    torrentImportMode: ['hardlink', 'copy'].includes(String(input.torrentImportMode))
+      ? (input.torrentImportMode as MediaSettings['torrentImportMode'])
+      : cur.torrentImportMode,
+    remotePathMappings: Array.isArray(input.remotePathMappings)
+      ? input.remotePathMappings
+          .map((m) => ({ remote: String(m?.remote ?? '').trim(), local: String(m?.local ?? '').trim() }))
+          .filter((m) => m.remote || m.local)
+      : cur.remotePathMappings,
+    plexRefresh: typeof input.plexRefresh === 'boolean' ? input.plexRefresh : cur.plexRefresh,
+  };
+  const errors = [
+    ...validateFormat(next.fileFormat, 'file').map((e) => `File name format: ${e}`),
+    ...validateFormat(next.folderFormat, 'folder').map((e) => `Folder format: ${e}`),
+  ];
+  for (const m of next.remotePathMappings) {
+    if (!m.remote || !m.local) errors.push('Remote path mappings need both a remote and a local path');
+    else if (!m.local.startsWith('/')) errors.push(`Local path "${m.local}" must be absolute`);
+  }
+  if (next.rootFolder && !next.rootFolder.startsWith('/')) errors.push('Root folder must be an absolute path');
+  if (errors.length) throw new SettingsValidationError(errors.join('; '));
+  setSetting(db, 'media', next);
+  return next;
 }

@@ -76,7 +76,7 @@ export async function qbitStatus(p: Provider, tags: string[]): Promise<Map<strin
   if (!tags.length) return out;
   const res = await api(p, '/api/v2/torrents/info?tag=popularr');
   if (!res.ok) throw new Error(`qBittorrent returned HTTP ${res.status}`);
-  const list = (await res.json()) as Array<{ tags: string; progress: number; state: string }>;
+  const list = (await res.json()) as Array<{ tags: string; progress: number; state: string; content_path?: string; save_path?: string; name?: string }>;
   for (const t of list) {
     const tag = t.tags.split(',').map((x) => x.trim()).find((x) => tags.includes(x));
     if (!tag) continue;
@@ -84,7 +84,7 @@ export async function qbitStatus(p: Provider, tags: string[]): Promise<Map<strin
     out.set(tag, failed
       ? { status: 'failed', message: `Torrent state: ${t.state}` }
       : t.progress >= 1
-        ? { status: 'completed', progress: 100 }
+        ? { status: 'completed', progress: 100, path: t.content_path || (t.save_path && t.name ? `${t.save_path.replace(/\/+$/, '')}/${t.name}` : undefined) }
         : { status: 'downloading', progress: Math.round(t.progress * 1000) / 10, message: t.state });
   }
   return out;

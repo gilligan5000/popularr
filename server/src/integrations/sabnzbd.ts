@@ -1,7 +1,7 @@
 import type { Provider } from './providers.js';
 import { httpFetch, httpJson, joinUrl } from '../util/http.js';
 
-/** SABnzbd JSON API. Popularr only adds NZBs and reads queue/history; it never touches files. */
+/** SABnzbd JSON API. Popularr adds NZBs and reads queue/history (incl. the final storage path for importing). */
 interface Settings {
   baseUrl: string;
   apiKey: string;
@@ -46,6 +46,8 @@ export interface ClientItemStatus {
   status: 'downloading' | 'completed' | 'failed' | 'unknown';
   progress?: number;
   message?: string;
+  /** Final location of the completed download, as the client sees it. */
+  path?: string;
 }
 
 export async function sabStatus(p: Provider, ids: string[]): Promise<Map<string, ClientItemStatus>> {
@@ -57,13 +59,13 @@ export async function sabStatus(p: Provider, ids: string[]): Promise<Map<string,
   for (const s of q.queue?.slots ?? []) {
     out.set(s.nzo_id, { status: 'downloading', progress: Number(s.percentage) || 0, message: s.status });
   }
-  const h = await httpJson<{ history?: { slots?: Array<{ nzo_id: string; status: string; fail_message?: string }> } }>(
+  const h = await httpJson<{ history?: { slots?: Array<{ nzo_id: string; status: string; fail_message?: string; storage?: string }> } }>(
     url(p, { mode: 'history', nzo_ids: ids.join(','), limit: String(Math.max(ids.length, 50)) }),
   );
   for (const s of h.history?.slots ?? []) {
     const st = s.status.toLowerCase();
     out.set(s.nzo_id, st === 'completed'
-      ? { status: 'completed', progress: 100 }
+      ? { status: 'completed', progress: 100, path: s.storage || undefined }
       : st === 'failed'
         ? { status: 'failed', message: s.fail_message || 'Download failed' }
         : { status: 'downloading', message: s.status });

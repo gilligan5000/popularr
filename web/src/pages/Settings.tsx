@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
-import { Check, Loader, Plus, Save, TriangleAlert } from 'lucide-react';
-import { api, del, post, put, type FieldDef, type ImplementationDef, type Integration } from '../api';
+import { Check, Loader, Plus, RotateCcw, Save, Trash2, TriangleAlert } from 'lucide-react';
+import { api, del, post, put, type FieldDef, type ImplementationDef, type Integration, type MediaSettings, type MediaSettingsResponse, type Schedule } from '../api';
+import { ScheduleEditor } from '../components/schedule';
 import { Modal, useToast } from '../components/common';
 
 const TABS: Array<[string, string]> = [
-  ['general', 'General'], ['indexers', 'Indexers'], ['downloadclients', 'Download Clients'], ['connect', 'Connect'], ['security', 'Security'],
+  ['general', 'General'], ['mediamanagement', 'Media Management'], ['indexers', 'Indexers'], ['downloadclients', 'Download Clients'], ['connect', 'Connect'], ['security', 'Security'],
 ];
 
 export function SettingsPage() {
@@ -17,9 +18,10 @@ export function SettingsPage() {
         {TABS.map(([k, label]) => <NavLink key={k} to={`/settings/${k}`} className={({ isActive }) => (isActive ? 'active' : '')}>{label}</NavLink>)}
       </div>
       {tab === 'general' && <GeneralTab />}
+      {tab === 'mediamanagement' && <MediaTab />}
       {tab === 'indexers' && <IntegrationsTab kind="indexer" title="Indexers" help="Newznab (Usenet) and Torznab (torrent) indexers – e.g. Prowlarr or Jackett feeds. Searched in priority order for every song." />}
-      {tab === 'downloadclients' && <IntegrationsTab kind="downloadClient" title="Download Clients" help="Usenet releases go to SABnzbd, torrents to qBittorrent. Popularr only adds downloads and reads their status; it never imports or moves files." />}
-      {tab === 'connect' && <IntegrationsTab kind="mediaServer" title="Media Servers" help="Plex is used read-only: Popularr lists the tracks in your music libraries and counts them as 'On Disk'." />}
+      {tab === 'downloadclients' && <IntegrationsTab kind="downloadClient" title="Download Clients" help="Usenet releases go to SABnzbd, torrents to qBittorrent. Popularr adds downloads, reads their status and imports finished songs it grabbed (see Media Management). It never deletes anything in the client." />}
+      {tab === 'connect' && <IntegrationsTab kind="mediaServer" title="Media Servers" help="Popularr lists the tracks in your Plex music libraries and counts them as 'On Disk'. After imports or Organize it can ask Plex to rescan (Media Management)." />}
       {tab === 'security' && <SecurityTab />}
     </div>
   );
@@ -29,6 +31,7 @@ export function SettingsPage() {
 interface General {
   libraryPaths: string[]; libraryScanHours: number; searchDelaySeconds: number; preferredFormat: 'flac' | 'mp3' | 'any';
   minAutoGrabScore: number; maxReleaseSizeMb: number; regrabAfterDays: number; envLibraryPaths?: string[];
+  libraryScanSchedule: Schedule | null;
 }
 
 function GeneralTab() {
@@ -56,11 +59,13 @@ function GeneralTab() {
         <h3>Library</h3>
         <div className="form-row"><label>Folders from environment</label>
           <div>{g.envLibraryPaths?.length ? g.envLibraryPaths.map((p) => <div key={p}><code>{p}</code></div>) : <span className="muted">none</span>}
-            <div className="help">Set with POPULARR_LIBRARY_PATHS. Mount these read-only (:ro).</div></div></div>
+            <div className="help">Set with POPULARR_LIBRARY_PATHS. The first one is where imported and organized songs go unless set otherwise under Media Management.</div></div></div>
         <div className="form-row"><label>Additional folders</label>
           <div><textarea className="input" rows={3} value={paths} onChange={(e) => setPaths(e.target.value)} placeholder="/music2" />
-            <div className="help">One path per line (inside the container). Only read, never modified.</div></div></div>
-        <div className="form-row"><label>Rescan every (hours)</label><input className="input" type="number" min={0} value={g.libraryScanHours} onChange={num('libraryScanHours')} /></div>
+            <div className="help">One path per line (inside the container). Scanned for songs; files are only moved by imports or when you run Organize.</div></div></div>
+        <div className="form-row"><label>Library scan schedule</label>
+          <div><ScheduleEditor value={g.libraryScanSchedule} onChange={(v) => setG({ ...g, libraryScanSchedule: v })} defaultLabel={g.libraryScanHours > 0 ? `Every ${g.libraryScanHours} hours (default)` : 'Off (default)'} /></div></div>
+        {!g.libraryScanSchedule && <div className="form-row"><label>Rescan every (hours)</label><div><input className="input" type="number" min={0} value={g.libraryScanHours} onChange={num('libraryScanHours')} /><div className="help">0 = only scan manually or when a chart's schedule runs.</div></div></div>}
       </div>
       <div className="panel">
         <h3>Searching</h3>
@@ -80,6 +85,147 @@ function GeneralTab() {
             <div className="help">A grabbed song that never appears in the library becomes searchable again after this many days.</div></div></div>
       </div>
       <button className="btn primary" onClick={save}><Save size={14} />Save Changes</button>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- media management
+function MediaTab() {
+  const toast = useToast();
+  const [data, setData] = useState<MediaSettingsResponse | null>(null);
+  const [m, setM] = useState<MediaSettings | null>(null);
+  const [preview, setPreview] = useState<{ errors: string[]; examples: Array<{ input: string; output: string }> } | null>(null);
+  const lastField = useRef<'fileFormat' | 'folderFormat'>('fileFormat');
+  const inputs = { fileFormat: useRef<HTMLInputElement>(null), folderFormat: useRef<HTMLInputElement>(null) };
+
+  useEffect(() => {
+    api<MediaSettingsResponse>('/settings/media').then((d) => {
+      setData(d);
+      const { defaults: _d, tokens: _t, roots: _r, musicReadOnly: _mr, downloadsPath: _dp, writeBlockedReason: _w, ...rest } = d;
+      setM(rest);
+    }, (e: Error) => toast(e.message, 'error'));
+  }, []);
+  useEffect(() => {
+    if (!m) return;
+    const t = setTimeout(() => {
+      post<{ errors: string[]; examples: Array<{ input: string; output: string }> }>('/settings/media/preview', m).then(setPreview, () => undefined);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [m?.fileFormat, m?.folderFormat, m?.renameFiles, m?.rootFolder, m?.replaceIllegal, m?.colonReplacement]);
+  if (!data || !m) return null;
+
+  const set = <K extends keyof MediaSettings>(k: K, v: MediaSettings[K]) => setM({ ...m, [k]: v });
+  const insertToken = (token: string) => {
+    const field = lastField.current;
+    const el = inputs[field].current;
+    const cur = m[field];
+    const start = el?.selectionStart ?? cur.length;
+    const end = el?.selectionEnd ?? cur.length;
+    set(field, cur.slice(0, start) + token + cur.slice(end));
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(start + token.length, start + token.length);
+    });
+  };
+  const save = async () => {
+    try {
+      setM(await put<MediaSettings>('/settings/media', m));
+      toast('Media management saved', 'success');
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+  const maps = m.remotePathMappings;
+  return (
+    <>
+      {data.musicReadOnly && <div className="alert warning">Read-only mode is on (POPULARR_MUSIC_READONLY=true): nothing is renamed, moved or imported. Remove the variable and redeploy to enable file management.</div>}
+      {!data.musicReadOnly && data.writeBlockedReason && <div className="alert warning">{data.writeBlockedReason}</div>}
+      <div className="panel">
+        <h3>Track Naming</h3>
+        <div className="form-row"><label>Rename tracks</label>
+          <div><input type="checkbox" checked={m.renameFiles} onChange={(e) => set('renameFiles', e.target.checked)} />
+            <div className="help">On: imported/organized files get a clean name from the format below. Off: the original file name is kept (the folder layout is still used).</div></div></div>
+        <div className="form-row"><label>Standard track format</label>
+          <div><input ref={inputs.fileFormat} className="input mono" value={m.fileFormat} disabled={!m.renameFiles}
+            onFocus={() => { lastField.current = 'fileFormat'; }} onChange={(e) => set('fileFormat', e.target.value)} />
+            <div className="help">Default: <code>{data.defaults.fileFormat}</code>. The extension is added automatically.</div></div></div>
+        <div className="form-row"><label>Artist folder format</label>
+          <div><input ref={inputs.folderFormat} className="input mono" value={m.folderFormat}
+            onFocus={() => { lastField.current = 'folderFormat'; }} onChange={(e) => set('folderFormat', e.target.value)} />
+            <div className="help">Default: <code>{data.defaults.folderFormat}</code>. Use / for sub-folders; the result is always inside the root folder.</div></div></div>
+        <div className="form-row"><label>Tokens</label>
+          <div>
+            <div className="token-chips">
+              {data.tokens.map((t) => (
+                <button key={t.token} type="button" className="token-chip" title={`${t.description} – e.g. "${t.example}"`} onClick={() => insertToken(t.token)}>{t.token}</button>
+              ))}
+            </div>
+            <div className="help">Click a token to insert it into the last field you clicked. Titles are cleaned of bloat (track numbers, site/release tags, bitrate, "Official Video", "Remastered") but keep Live / Remix / Acoustic etc.</div>
+          </div></div>
+        <div className="form-row"><label>Example</label>
+          <div className="examples">
+            {preview?.errors.map((e) => <div key={e} style={{ color: '#f07070' }}>{e}</div>)}
+            {preview?.examples.map((x) => (
+              <div key={x.input} className="example"><span className="muted">{x.input}</span><br /><code>{x.output}</code></div>
+            ))}
+          </div></div>
+        <div className="form-row"><label>Replace illegal characters</label>
+          <div><input type="checkbox" checked={m.replaceIllegal} onChange={(e) => set('replaceIllegal', e.target.checked)} />
+            <div className="help">Replace characters like <code>? * " &lt; &gt; |</code> instead of removing them.</div></div></div>
+        <div className="form-row"><label>Colon replacement</label>
+          <select className="input" value={m.colonReplacement} onChange={(e) => set('colonReplacement', e.target.value as MediaSettings['colonReplacement'])}>
+            <option value="spaceDash">Space dash ("Song: Part" → "Song - Part")</option>
+            <option value="dash">Dash ("Song: Part" → "Song- Part")</option>
+            <option value="delete">Delete ("Song: Part" → "Song Part")</option>
+          </select></div>
+      </div>
+
+      <div className="panel">
+        <h3>Root Folder</h3>
+        <div className="form-row"><label>Root folder</label>
+          <div><select className="input" value={m.rootFolder} onChange={(e) => set('rootFolder', e.target.value)}>
+            <option value="">First library folder{data.roots[0] ? ` (${data.roots[0]})` : ''}</option>
+            {data.roots.map((r) => <option key={r} value={r}>{r}</option>)}
+          </select>
+            <div className="help">Imported songs go here. Organize keeps each file inside the library folder it is already in.</div></div></div>
+      </div>
+
+      <div className="panel">
+        <h3>Importing</h3>
+        <div className="form-row"><label>Import completed downloads</label>
+          <div><input type="checkbox" checked={m.importCompleted} onChange={(e) => set('importCompleted', e.target.checked)} />
+            <div className="help">When a download that Popularr grabbed finishes, the matching audio file is put into the library using the naming above. Other files in the download are left alone.</div></div></div>
+        <div className="form-row"><label>Torrent import</label>
+          <div><select className="input" value={m.torrentImportMode} onChange={(e) => set('torrentImportMode', e.target.value as MediaSettings['torrentImportMode'])}>
+            <option value="hardlink">Hardlink (falls back to copy) – keeps seeding</option>
+            <option value="copy">Copy</option>
+          </select>
+            <div className="help">Usenet downloads are moved. Hardlinks only work when the downloads and music folders are on the same filesystem <b>and</b> inside the same container mount; otherwise Popularr copies.</div></div></div>
+        <div className="form-row"><label>Downloads folder</label>
+          <div>{data.downloadsPath ? <code>{data.downloadsPath}</code> : <span className="muted">not mounted</span>}
+            <div className="help">Mount the download client's completed folder with POPULARR_DOWNLOADS_PATH (or keep it inside the music folder). If the client reports a different path than Popularr sees, add a mapping below.</div></div></div>
+        <div className="form-row"><label>Remote path mappings</label>
+          <div>
+            {maps.map((mp, i) => (
+              <div key={i} className="inline-fields" style={{ marginBottom: 6 }}>
+                <input className="input mono" placeholder="Client path, e.g. /data/complete" value={mp.remote}
+                  onChange={(e) => set('remotePathMappings', maps.map((x, j) => (j === i ? { ...x, remote: e.target.value } : x)))} />
+                <span>→</span>
+                <input className="input mono" placeholder="Popularr path, e.g. /downloads/complete" value={mp.local}
+                  onChange={(e) => set('remotePathMappings', maps.map((x, j) => (j === i ? { ...x, local: e.target.value } : x)))} />
+                <button className="btn small" title="Remove" onClick={() => set('remotePathMappings', maps.filter((_, j) => j !== i))}><Trash2 size={13} /></button>
+              </div>
+            ))}
+            <button className="btn small" onClick={() => set('remotePathMappings', [...maps, { remote: '', local: '' }])}><Plus size={13} />Add mapping</button>
+          </div></div>
+        <div className="form-row"><label>Refresh Plex</label>
+          <div><input type="checkbox" checked={m.plexRefresh} onChange={(e) => set('plexRefresh', e.target.checked)} />
+            <div className="help">Ask Plex to scan its music libraries after files were imported or moved.</div></div></div>
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className="btn primary" onClick={save}><Save size={14} />Save Changes</button>
+        <button className="btn" onClick={() => setM({ ...m, fileFormat: data.defaults.fileFormat, folderFormat: data.defaults.folderFormat })}><RotateCcw size={14} />Default formats</button>
+      </div>
     </>
   );
 }

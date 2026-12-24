@@ -5,14 +5,26 @@ import { redact, registerSecret } from '../src/log.js';
 import { hashPassword, verifyPassword } from '../src/auth.js';
 import { buildProvider, maskProvider, SECRET_PLACEHOLDER } from '../src/integrations/providers.js';
 
-describe('read-only guarantee', () => {
-  it('library code never uses file-mutating fs APIs', () => {
-    const dir = new URL('../src/library/', import.meta.url).pathname;
-    const forbidden = /\b(writeFile|appendFile|rename|unlink|rm|rmdir|mkdir|copyFile|chmod|chown|utimes|truncate|symlink|createWriteStream|writeSync|ftruncate)\w*\s*\(/;
-    for (const f of fs.readdirSync(dir)) {
-      const src = fs.readFileSync(path.join(dir, f), 'utf8');
-      expect(forbidden.test(src), `${f} must not modify files`).toBe(false);
+describe('write confinement', () => {
+  const forbidden = /\b(writeFile|appendFile|rename|unlink|rm|rmdir|mkdir|copyFile|cp|chmod|chown|utimes|truncate|symlink|link|createWriteStream|writeSync|ftruncate)\w*\s*\(|\bopen(?:Sync)?\s*\([^)]*,\s*['"][wa+r]+['"]/g;
+  const srcDir = new URL('../src/', import.meta.url).pathname;
+  const files = (fs.readdirSync(srcDir, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts')).map((f) => f.split(path.sep).join('/'));
+
+  it('only src/files/fileops.ts modifies files (db.ts may create the data folder)', () => {
+    expect(files).toContain('files/fileops.ts');
+    for (const f of files) {
+      if (f === 'files/fileops.ts') continue;
+      const src = fs.readFileSync(path.join(srcDir, f), 'utf8');
+      const hits = [...src.matchAll(forbidden)].map((m) => m[0].replace(/\s*\($/, ''));
+      const allowed = f === 'db.ts' ? hits.filter((x) => x !== 'mkdirSync') : hits;
+      expect(allowed, `${f} must not modify files`).toEqual([]);
     }
+  });
+
+  it('the library scanner stays strictly read-only', () => {
+    const src = fs.readFileSync(path.join(srcDir, 'library/scanner.ts'), 'utf8');
+    expect(src).not.toMatch(/fileops/);
+    expect([...src.matchAll(forbidden)].map((m) => m[0])).toEqual([]);
   });
 });
 

@@ -20,7 +20,7 @@ const stop = startScheduler(core);
 
 const server = app.listen(config.port, config.host, () => {
   log.info(`Popularr ${VERSION} listening on http://${config.host}:${config.port}`);
-  log.info(`Library folders (read-only): ${core.libraryRoots().join(', ') || '(none configured)'}`);
+  log.info(`Library folders: ${core.libraryRoots().join(', ') || '(none configured)'}${config.musicReadOnly ? ' (read-only mode)' : ''}`);
   if (config.authDisabled) log.warn('Authentication is DISABLED (POPULARR_AUTH_DISABLED=true). Only do this behind an authenticating proxy.');
 });
 

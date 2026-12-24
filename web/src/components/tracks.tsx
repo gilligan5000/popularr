@@ -31,12 +31,9 @@ function Movement({ t }: { t: Track }) {
   );
 }
 
-export function TrackCard({ t, onChanged, onInteractive }: { t: Track; onChanged: () => void; onInteractive: (t: Track) => void }) {
+function useTrackActions(t: Track, onChanged: () => void) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const missing = t.status === 'missing' || t.status === 'failed';
-  const cls = ['card', 'track-card', missing ? 'missing' : '', !t.onChart ? 'dropped' : '', !t.monitored ? 'unmonitored' : ''].filter(Boolean).join(' ');
-
   const autoSearch = async () => {
     setBusy(true);
     try {
@@ -53,10 +50,30 @@ export function TrackCard({ t, onChanged, onInteractive }: { t: Track; onChanged
     await put(`/tracks/${t.id}`, { monitored: !t.monitored });
     onChanged();
   };
+  return { busy, autoSearch, toggleMonitor };
+}
 
-  const tip = t.library
-    ? `On disk via ${t.library.source === 'plex' ? 'Plex' : 'folder scan'}: ${t.library.artist} – ${t.library.title}${t.library.album ? ` (${t.library.album})` : ''}`
-    : t.grab ? `${t.grab.releaseTitle}${t.grab.message ? ` – ${t.grab.message}` : ''}` : 'Not found in your library';
+function trackTip(t: Track): string {
+  if (t.library) {
+    return `On disk via ${t.library.source === 'plex' ? 'Plex' : 'folder scan'}: ${t.library.path ?? `${t.library.artist} – ${t.library.title}`}${t.library.album ? ` (${t.library.album})` : ''}`;
+  }
+  if (t.grab) {
+    const imp = t.grab.importStatus === 'blocked' ? ` – Import blocked: ${t.grab.importMessage ?? ''}` : '';
+    return `${t.grab.releaseTitle}${t.grab.message ? ` – ${t.grab.message}` : ''}${imp}`;
+  }
+  return 'Not found in your library';
+}
+
+function statusText(t: Track): string {
+  if (t.grab?.importStatus === 'blocked' && t.status !== 'available') return 'Import blocked';
+  return `${STATUS_LABEL[t.status]}${t.status === 'downloading' && t.grab?.progress != null ? ` ${Math.round(t.grab.progress)}%` : ''}`;
+}
+
+export function TrackCard({ t, onChanged, onInteractive }: { t: Track; onChanged: () => void; onInteractive: (t: Track) => void }) {
+  const { busy, autoSearch, toggleMonitor } = useTrackActions(t, onChanged);
+  const missing = t.status === 'missing' || t.status === 'failed';
+  const cls = ['card', 'track-card', missing ? 'missing' : '', !t.onChart ? 'dropped' : '', !t.monitored ? 'unmonitored' : ''].filter(Boolean).join(' ');
+  const tip = trackTip(t);
 
   return (
     <div className={cls}>
@@ -80,9 +97,7 @@ export function TrackCard({ t, onChanged, onInteractive }: { t: Track; onChanged
         <div className="title" title={t.title}>{t.title}</div>
         <div className="artist" title={t.artist}>{t.artist}</div>
         <div className="foot">
-          <span className={`label ${t.status}`} title={tip}>
-            {STATUS_LABEL[t.status]}{t.status === 'downloading' && t.grab?.progress != null ? ` ${Math.round(t.grab.progress)}%` : ''}
-          </span>
+          <span className={`label ${t.status}`} title={tip}>{statusText(t)}</span>
           <span className="stats">
             {t.onChart
               ? <>{t.peak ? `Peak ${t.peak}` : ''}{t.weeksOnChart ? ` · ${t.weeksOnChart}w` : ''}</>
@@ -91,6 +106,64 @@ export function TrackCard({ t, onChanged, onInteractive }: { t: Track; onChanged
         </div>
       </div>
     </div>
+  );
+}
+
+/** Compact list view of a chart: one row per song. */
+export function TrackTable({ tracks, onChanged, onInteractive }: { tracks: Track[]; onChanged: () => void; onInteractive: (t: Track) => void }) {
+  return (
+    <div className="track-table-wrap">
+      <table className="table track-table">
+        <thead>
+          <tr>
+            <th className="num">#</th>
+            <th className="col-move"></th>
+            <th className="col-art"></th>
+            <th>Title</th>
+            <th className="col-artist">Artist</th>
+            <th className="col-peak">Peak / Weeks</th>
+            <th>Status</th>
+            <th className="col-file">File</th>
+            <th className="col-actions"></th>
+          </tr>
+        </thead>
+        <tbody>{tracks.map((t) => <TrackRow key={t.id} t={t} onChanged={onChanged} onInteractive={onInteractive} />)}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function TrackRow({ t, onChanged, onInteractive }: { t: Track; onChanged: () => void; onInteractive: (t: Track) => void }) {
+  const { busy, autoSearch, toggleMonitor } = useTrackActions(t, onChanged);
+  const tip = trackTip(t);
+  const cls = [!t.onChart ? 'dropped' : '', !t.monitored ? 'unmonitored' : ''].filter(Boolean).join(' ') || undefined;
+  return (
+    <tr className={cls}>
+      <td className="num">{t.onChart ? t.rank : '–'}</td>
+      <td className="col-move">{t.onChart ? <Movement t={t} /> : <span className="muted" style={{ fontSize: 11 }}>out</span>}</td>
+      <td className="col-art">
+        <div className="mini-art" style={t.imageUrl ? { backgroundImage: `url("${t.imageUrl}")` } : undefined}>{!t.imageUrl && <Music size={16} />}</div>
+      </td>
+      <td className="col-title">
+        <div className="t" title={t.title}>{t.title}</div>
+        <div className="a muted" title={t.artist}>{t.artist}</div>
+      </td>
+      <td className="col-artist" title={t.artist}>{t.artist}</td>
+      <td className="col-peak">{t.onChart ? <>{t.peak ?? '–'} / {t.weeksOnChart ?? '–'}w</> : <span className="muted">Dropped {timeAgo(t.droppedAt)}</span>}</td>
+      <td><span className={`label ${t.status}`} title={tip}><StatusIcon status={t.status} /> {statusText(t)}</span></td>
+      <td className="col-file" title={t.library?.path ?? ''}>{t.library?.format ?? (t.library ? (t.library.source === 'plex' ? 'Plex' : '') : '')}</td>
+      <td className="col-actions">
+        <div className="row-actions">
+          <button className="btn small" title="Automatic search" onClick={autoSearch} disabled={busy || t.status === 'available'}>
+            {busy ? <Loader size={14} className="spin" /> : <Search size={14} />}
+          </button>
+          <button className="btn small" title="Interactive search" onClick={() => onInteractive(t)}><User size={14} /></button>
+          <button className="btn small" title={t.monitored ? 'Unmonitor' : 'Monitor'} onClick={toggleMonitor}>
+            {t.monitored ? <Bookmark size={14} /> : <BookmarkX size={14} />}
+          </button>
+        </div>
+      </td>
+    </tr>
   );
 }
 

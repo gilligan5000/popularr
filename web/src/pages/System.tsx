@@ -24,7 +24,7 @@ export function SystemPage() {
               <tr><td>Uptime</td><td>{up}</td></tr>
               <tr><td>Node.js</td><td>{status.node}</td></tr>
               <tr><td>Data directory</td><td><code>{status.dataDir}</code></td></tr>
-              <tr><td>Library folders</td><td>{status.libraryRoots.map((r) => <div key={r.path}><code>{r.path}</code> {r.readable ? '· readable' : '· NOT readable'} {r.writable ? '· writable mount (use :ro)' : '· read-only'}</div>)}</td></tr>
+              <tr><td>Library folders</td><td>{status.libraryRoots.map((r) => <div key={r.path}><code>{r.path}</code> {r.readable ? '· readable' : '· NOT readable'} {r.writable ? '· writable' : '· read-only (imports/Organize disabled)'}</div>)}</td></tr>
             </tbody></table>
           </div>
         )}

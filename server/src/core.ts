@@ -2,10 +2,10 @@ import crypto from 'node:crypto';
 import type { DB } from './db.js';
 import type { AppConfig } from './config.js';
 import { log } from './log.js';
-import { getGeneral } from './settings.js';
+import { getGeneral, getMedia } from './settings.js';
 import { LibraryIndex, loadLibraryIndex, type LibraryItem } from './library/index.js';
 import { scanFolders, type ScanProgress, type ScanResult } from './library/scanner.js';
-import { fetchPlexTracks } from './integrations/plex.js';
+import { fetchPlexTracks, refreshPlexSections } from './integrations/plex.js';
 import { listProviders, type Provider } from './integrations/providers.js';
 import { searchIndexer, type Release } from './integrations/newznab.js';
 import { addNzb, sabStatus, type ClientItemStatus } from './integrations/sabnzbd.js';
@@ -14,6 +14,8 @@ import { buildQueries, rankReleases, type ScoredRelease } from './search/scoring
 import { chartTracks, getChart, listChartRows, type ChartRow, type ChartTrackRow } from './charts/service.js';
 import { httpFetch, sleep } from './util/http.js';
 import { trackKey } from './util/normalize.js';
+import { importDownload, type ImportResult } from './files/importer.js';
+import { containerTimeZone, describeSchedule, formatLocal, nextRun, type Schedule } from './schedule.js';
 
 export type TrackStatus = 'available' | 'grabbed' | 'downloading' | 'downloaded' | 'failed' | 'missing';
 
@@ -35,12 +37,19 @@ export interface GrabRow {
   message: string | null;
   grabbed_at: string;
   updated_at: string;
+  import_status: 'imported' | 'blocked' | 'skipped' | null;
+  import_message: string | null;
+  imported_path: string | null;
+  client_path: string | null;
 }
 
 export interface TrackState {
   status: TrackStatus;
-  library?: { source: LibraryItem['source']; artist: string; title: string; album?: string | null };
-  grab?: { id: number; status: GrabRow['status']; releaseTitle: string; progress: number | null; message: string | null; grabbedAt: string };
+  library?: { source: LibraryItem['source']; artist: string; title: string; album?: string | null; path?: string; format?: string };
+  grab?: {
+    id: number; status: GrabRow['status']; releaseTitle: string; progress: number | null; message: string | null; grabbedAt: string;
+    importStatus: GrabRow['import_status']; importMessage: string | null;
+  };
 }
 
 export interface SearchAllState {
@@ -172,10 +181,19 @@ export class Popularr {
 
   stateFor(key: string, artist: string, title: string, grabs = this.grabsByKey()): TrackState {
     const item = this.library.find(artist, title);
-    if (item) return { status: 'available', library: { source: item.source, artist: item.artist, title: item.title, album: item.album } };
+    if (item) {
+      const format = item.source === 'folder' ? item.ref.split('.').pop()?.toUpperCase() : undefined;
+      return {
+        status: 'available',
+        library: { source: item.source, artist: item.artist, title: item.title, album: item.album, path: item.source === 'folder' ? item.ref : undefined, format },
+      };
+    }
     const g = grabs.get(key);
     if (!g) return { status: 'missing' };
-    const grab = { id: g.id, status: g.status, releaseTitle: g.release_title, progress: g.progress, message: g.message, grabbedAt: g.grabbed_at };
+    const grab = {
+      id: g.id, status: g.status, releaseTitle: g.release_title, progress: g.progress, message: g.message, grabbedAt: g.grabbed_at,
+      importStatus: g.import_status, importMessage: g.import_message,
+    };
     if (g.status === 'failed') return { status: 'failed', grab };
     if (g.status === 'completed') {
       const ageDays = (Date.now() - Date.parse(g.updated_at + (g.updated_at.endsWith('Z') ? '' : 'Z'))) / 86400_000;
@@ -208,11 +226,34 @@ export class Popularr {
     }));
   }
 
+  /** Schedule info for a chart in plain words (container time zone). */
+  chartSchedule(c: ChartRow) {
+    const tz = containerTimeZone();
+    const schedule = c.schedule ? (JSON.parse(c.schedule) as Schedule) : null;
+    const lastRun = c.last_run_at ? Date.parse(c.last_run_at) : null;
+    const lastRefresh = c.last_refreshed_at ? Date.parse(c.last_refreshed_at) : null;
+    let next: number;
+    if (schedule) next = nextRun(schedule, { lastRun: lastRun ?? lastRefresh, after: Date.now(), tz });
+    else next = (lastRefresh ?? Date.now()) + c.refresh_hours * 3600_000;
+    if (next < Date.now()) next = Date.now();
+    return {
+      schedule,
+      scheduleText: describeSchedule(schedule, c.refresh_hours),
+      searchAfterRefresh: !!c.search_after_refresh,
+      timezone: tz,
+      nextRunAt: c.monitored ? new Date(next).toISOString() : null,
+      nextRunText: c.monitored ? formatLocal(next, tz) : 'Not monitored (no automatic refresh)',
+      lastRunAt: c.last_run_at ?? c.last_refreshed_at,
+      lastRunText: c.last_run_at || c.last_refreshed_at ? formatLocal(Date.parse((c.last_run_at ?? c.last_refreshed_at)!), tz) : 'Never',
+    };
+  }
+
   chartSummary(c: ChartRow) {
     const tracks = this.decorate(chartTracks(this.db, c.id));
     const on = tracks.filter((t) => t.onChart);
     const count = (s: TrackStatus[]) => on.filter((t) => s.includes(t.status)).length;
     return {
+      ...this.chartSchedule(c),
       id: c.id,
       provider: c.provider,
       key: c.chart_key,
@@ -493,11 +534,47 @@ export class Popularr {
           if (!s || s.status === 'unknown') continue;
           const status = s.status === 'completed' ? 'completed' : s.status === 'failed' ? 'failed' : 'downloading';
           upd.run(status, s.progress ?? null, s.message ?? null, g.id);
+          if (status === 'completed') {
+            this.db.prepare('UPDATE grabs SET client_path = ? WHERE id = ?').run(s.path ?? null, g.id);
+            await this.importGrab(g.id);
+          }
         }
       } catch (err) {
         log.warn(`Could not poll ${client.name}: ${(err as Error).message}`);
       }
     }
+  }
+
+  /** Import a completed grab into the library (also used for "Retry import"). */
+  async importGrab(grabId: number): Promise<ImportResult> {
+    const g = this.db.prepare('SELECT * FROM grabs WHERE id = ?').get(grabId) as GrabRow | undefined;
+    if (!g) throw new Error('Grab not found');
+    if (g.status !== 'completed') throw new Error('Download has not completed yet');
+    if (g.import_status === 'imported') return { status: 'imported', message: g.import_message ?? 'Imported', path: g.imported_path ?? undefined };
+    let res: ImportResult;
+    try {
+      res = await importDownload(this, g, g.client_path);
+    } catch (err) {
+      res = { status: 'blocked', message: `Import failed: ${(err as Error).message}` };
+    }
+    this.db.prepare("UPDATE grabs SET import_status = ?, import_message = ?, imported_path = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(res.status, res.message, res.path ?? null, g.id);
+    if (res.status === 'blocked') log.warn(`Import blocked for ${g.artist} - ${g.title}: ${res.message}`);
+    return res;
+  }
+
+  private plexTimer: NodeJS.Timeout | null = null;
+
+  /** Called after files were imported/moved: ask Plex to rescan (debounced, best effort). */
+  afterFilesChanged(): void {
+    if (!getMedia(this.db).plexRefresh) return;
+    const plex = listProviders(this.db, 'mediaServer').filter((p) => p.enabled && p.implementation === 'plex');
+    if (!plex.length || this.plexTimer) return;
+    this.plexTimer = setTimeout(() => {
+      this.plexTimer = null;
+      for (const p of plex) refreshPlexSections(p).catch((err) => log.warn(`Plex refresh failed: ${(err as Error).message}`));
+    }, 5000);
+    this.plexTimer.unref?.();
   }
 
   grabs(limit = 200) {

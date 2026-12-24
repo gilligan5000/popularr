@@ -1,10 +1,12 @@
 # Popularr – configure everything with environment variables (a .env file next to this file,
 # or "Environment variables" in a Portainer stack). Only POPULARR_MUSIC_PATH is required.
 #
-#   POPULARR_MUSIC_PATH  full HOST path of your music folder (mounted read-only), e.g. /mnt/tank/Media/Music
-#   PORT                 host port for the web UI (default 8787)
-#   PUID / PGID          user/group the app runs as; must be able to READ your music (default 1000/1000)
-#   TZ                   time zone (default UTC)
+#   POPULARR_MUSIC_PATH      full HOST path of your music folder (mounted at /music), e.g. /mnt/tank/Media/Music
+#   PORT                     host port for the web UI (default 8787)
+#   PUID / PGID              user/group the app runs as; must be able to READ and WRITE your music (default 1000/1000)
+#   TZ                       time zone for schedules, e.g. America/New_York (default UTC)
+#   POPULARR_DOWNLOADS_PATH  optional: HOST path of your download client's completed folder (mounted at /downloads)
+#   POPULARR_MUSIC_READONLY  optional: true = mount music read-only; Popularr then never renames/moves/imports
 services:
   popularr:
     build: .
@@ -20,6 +22,9 @@ services:
       PORT: "8787"
       POPULARR_DATA_DIR: /config
       POPULARR_LIBRARY_PATHS: /music
+      # Set only when POPULARR_DOWNLOADS_PATH is given (empty otherwise).
+      POPULARR_DOWNLOADS_DIR: ${POPULARR_DOWNLOADS_PATH:+/downloads}
+      POPULARR_MUSIC_READONLY: ${POPULARR_MUSIC_READONLY:-false}
       # Optional: set to true behind an HTTPS reverse proxy (adds the Secure flag to the session cookie).
       POPULARR_SECURE_COOKIES: ${POPULARR_SECURE_COOKIES:-false}
     volumes:
@@ -27,13 +32,19 @@ services:
       - type: volume
         source: popularr-config
         target: /config
-      # READ-ONLY music. Never creates the host folder: a wrong path fails with a clear error instead.
+      # Music. Writable so Popularr can import and organize songs (it never deletes or overwrites files).
+      # Set POPULARR_MUSIC_READONLY=true to mount it read-only again.
+      # Never creates the host folder: a wrong path fails with a clear error instead.
       - type: bind
         source: ${POPULARR_MUSIC_PATH:?Set POPULARR_MUSIC_PATH to the full host path of your music folder, e.g. /mnt/pool/Media/Music}
         target: /music
-        read_only: true
+        read_only: ${POPULARR_MUSIC_READONLY:-false}
         bind:
           create_host_path: false
+      # Optional download client "completed" folder. Without POPULARR_DOWNLOADS_PATH this is an empty named volume.
+      # Hardlinks (torrents keep seeding) only work if downloads and music are on the same filesystem AND in the
+      # same container mount - otherwise Popularr copies. Alternative: keep downloads inside the music folder.
+      - ${POPULARR_DOWNLOADS_PATH:-popularr-downloads}:/downloads
     # Hardening: read-only container filesystem; only /config is writable.
     read_only: true
     tmpfs:
@@ -45,3 +56,4 @@ services:
 
 volumes:
   popularr-config:
+  popularr-downloads:

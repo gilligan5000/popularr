@@ -124,7 +124,31 @@ const migrations: string[] = [
   );
   CREATE INDEX idx_grabs_key ON grabs(track_key);
   `,
+  // 2: per-chart schedules, download import status, file move history (additive only).
+  `
+  ALTER TABLE charts ADD COLUMN schedule TEXT;
+  ALTER TABLE charts ADD COLUMN search_after_refresh INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE charts ADD COLUMN last_run_at TEXT;
+  ALTER TABLE grabs ADD COLUMN import_status TEXT;
+  ALTER TABLE grabs ADD COLUMN import_message TEXT;
+  ALTER TABLE grabs ADD COLUMN imported_path TEXT;
+  ALTER TABLE grabs ADD COLUMN client_path TEXT;
+  CREATE TABLE file_moves (
+    id INTEGER PRIMARY KEY,
+    batch_id TEXT NOT NULL,
+    kind TEXT NOT NULL,            -- import | organize | undo
+    method TEXT NOT NULL,          -- move | hardlink | copy
+    source TEXT NOT NULL,
+    dest TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    undone_at TEXT
+  );
+  CREATE INDEX idx_file_moves_batch ON file_moves(batch_id);
+  `,
 ];
+
+/** Exposed for the upgrade test (build a database exactly as an older version would have). */
+export const MIGRATIONS = migrations;
 
 export function openDb(file: string): DB {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });

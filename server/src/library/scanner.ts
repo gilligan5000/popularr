@@ -45,7 +45,7 @@ async function* walk(dir: string): AsyncGenerator<string> {
   }
 }
 
-async function readTags(file: string): Promise<{ artist?: string; albumArtist?: string; title?: string; album?: string }> {
+export async function readTags(file: string): Promise<{ artist?: string; albumArtist?: string; title?: string; album?: string }> {
   try {
     const meta = await parseFile(file, { duration: false, skipCovers: true, skipPostHeaders: true });
     const c = meta.common;
@@ -132,4 +132,31 @@ export async function scanFolders(db: DB, roots: string[], progress?: ScanProgre
   result.removed += stale.length;
   result.durationMs = Date.now() - started;
   return result;
+}
+
+/** Add / refresh specific files (e.g. right after an import or move) without a full scan. Read-only on disk. */
+export async function indexFiles(db: DB, root: string, files: string[]): Promise<void> {
+  const upsert = db.prepare(`INSERT INTO library_files(path, mtime_ms, size, artist, album_artist, title, album, seen_scan)
+    VALUES(@path, @mtime, @size, @artist, @albumArtist, @title, @album, 0)
+    ON CONFLICT(path) DO UPDATE SET mtime_ms=@mtime, size=@size, artist=@artist, album_artist=@albumArtist,
+      title=@title, album=@album`);
+  for (const file of files) {
+    let st;
+    try {
+      st = await fs.stat(file);
+    } catch {
+      continue;
+    }
+    const tags = await readTags(file);
+    const fromPath = parseFromPath(path.relative(root, file));
+    upsert.run({
+      path: file,
+      mtime: Math.floor(st.mtimeMs),
+      size: st.size,
+      artist: tags.artist || tags.albumArtist || fromPath.artist || null,
+      albumArtist: tags.albumArtist || null,
+      title: tags.title || fromPath.title || null,
+      album: tags.album || fromPath.album || null,
+    });
+  }
 }

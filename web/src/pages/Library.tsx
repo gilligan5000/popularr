@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { FolderSearch, Lock, LockOpen } from 'lucide-react';
-import { api, post } from '../api';
+import { FolderSearch, FolderSync, Lock, LockOpen, Undo2 } from 'lucide-react';
+import { api, post, type ApplyResult, type MoveBatch } from '../api';
 import { ToolbarButton, usePoll, useToast } from '../components/common';
+import { OrganizeModal } from '../components/organize';
 import { timeAgo } from '../format';
 
 interface LibraryStats {
@@ -22,7 +23,21 @@ export function LibraryPage() {
   const [q, setQ] = useState(params.get('q') ?? '');
   const [results, setResults] = useState<LibTrack[] | null>(null);
   const { data: stats, reload } = usePoll(() => api<LibraryStats>('/library'), 3000);
-  const { data: status } = usePoll(() => api<{ libraryRoots: RootStatus[] }>('/system/status'), 0);
+  const { data: status } = usePoll(() => api<{ libraryRoots: RootStatus[]; musicReadOnly: boolean; writeBlockedReason: string | null;
+    libraryScanSchedule: { text: string; nextRunText: string; lastRunText: string }; timezone: string }>('/system/status'), 0);
+  const { data: moves, reload: reloadMoves } = usePoll(() => api<MoveBatch[]>('/organize/history'), 30000);
+  const [organizing, setOrganizing] = useState(false);
+  const [openBatch, setOpenBatch] = useState<string | null>(null);
+  const undo = async (b: MoveBatch) => {
+    try {
+      const r = await post<ApplyResult>(`/organize/undo/${encodeURIComponent(b.batchId)}`);
+      toast(`Moved ${r.moved.length} file(s) back${r.failed.length ? `, ${r.failed.length} could not be moved: ${r.failed[0].error}` : ''}`, r.failed.length ? 'error' : 'success');
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+    void reloadMoves();
+    void reload();
+  };
 
   useEffect(() => {
     const term = params.get('q') ?? '';
@@ -46,6 +61,7 @@ export function LibraryPage() {
     <>
       <div className="toolbar">
         <ToolbarButton icon={<FolderSearch size={20} />} label="Rescan Library" onClick={scan} disabled={stats?.scan.running} spinning={stats?.scan.running} />
+        <ToolbarButton icon={<FolderSync size={20} />} label="Organize Library" onClick={() => setOrganizing(true)} />
       </div>
       <div className="content">
         <h1 className="page-title">Library</h1>
@@ -61,21 +77,53 @@ export function LibraryPage() {
               : last ? `Last scan ${timeAgo(last.finishedAt)}: ${last.files} files, ${last.parsed} (re)read, ${last.removed} removed in ${(last.durationMs / 1000).toFixed(1)}s${last.plexTracks != null ? ` · ${last.plexTracks} Plex tracks` : ''}`
                 : 'Not scanned yet'}
           </div>
+          {status && <div className="muted" style={{ marginTop: 6 }}>Scan schedule: {status.libraryScanSchedule.text} · next {status.libraryScanSchedule.nextRunText} ({status.timezone})</div>}
           {last?.plexError && <div className="alert warning" style={{ marginTop: 10 }}>Plex: {last.plexError}</div>}
         </div>
 
         <div className="panel">
-          <h3>Library folders (read-only)</h3>
-          {status && status.libraryRoots.length === 0 && <div className="muted">No folders configured. Mount your music read-only and set POPULARR_LIBRARY_PATHS, or add folders under Settings → General.</div>}
+          <h3>Library folders</h3>
+          {status?.musicReadOnly && <div className="alert info">Read-only mode (POPULARR_MUSIC_READONLY=true): Popularr only scans; imports and Organize are disabled.</div>}
+          {status && !status.musicReadOnly && status.writeBlockedReason && <div className="alert warning">{status.writeBlockedReason}</div>}
+          {status && status.libraryRoots.length === 0 && <div className="muted">No folders configured. Mount your music and set POPULARR_LIBRARY_PATHS, or add folders under Settings → General.</div>}
           {status?.libraryRoots.map((r) => (
             <div key={r.path} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0' }}>
               <code style={{ color: '#eee' }}>{r.path}</code>
               {r.readable ? <span className="label available">readable</span> : <span className="label missing">not readable</span>}
               {r.writable
-                ? <span className="label failed" title="Popularr never writes here, but the mount allows it. Mount with :ro for a hard guarantee."><LockOpen size={11} />writable mount</span>
-                : <span className="label outline"><Lock size={11} />read-only</span>}
+                ? <span className="label available" title="Popularr can import and organize songs here. It never deletes or overwrites files."><LockOpen size={11} />writable</span>
+                : <span className={`label ${status?.musicReadOnly ? 'outline' : 'failed'}`} title="Imports and Organize need write access for PUID/PGID"><Lock size={11} />read-only</span>}
             </div>
           ))}
+        </div>
+
+        <div className="panel">
+          <h3>File history</h3>
+          <div className="help" style={{ marginBottom: 8 }}>Every import and Organize run. Organize runs can be undone (files are moved back if their old spot is still free).</div>
+          {!moves || moves.length === 0 ? <div className="muted">No files moved yet</div> : (
+            <table className="table">
+              <thead><tr><th>When</th><th>Type</th><th>Files</th><th></th></tr></thead>
+              <tbody>
+                {moves.map((b) => (
+                  <Fragment key={b.batchId}>
+                    <tr style={{ cursor: 'pointer' }} onClick={() => setOpenBatch(openBatch === b.batchId ? null : b.batchId)}>
+                      <td>{timeAgo(b.createdAt)}</td>
+                      <td>{b.kind === 'import' ? 'Import' : 'Organize'}{b.undoneAt && <span className="label outline" style={{ marginLeft: 6 }}>undone</span>}</td>
+                      <td>{b.files}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        {b.canUndo && <button className="btn small" onClick={(e) => { e.stopPropagation(); void undo(b); }}><Undo2 size={13} />Undo</button>}
+                      </td>
+                    </tr>
+                    {openBatch === b.batchId && (
+                      <tr><td colSpan={4} style={{ fontSize: 12, wordBreak: 'break-all' }}>
+                        {b.moves.map((mv, i) => <div key={i}><span className="muted">{mv.source}</span> → {mv.dest} <span className="muted">({mv.method})</span></div>)}
+                      </td></tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
 
         <div className="panel">
@@ -98,6 +146,7 @@ export function LibraryPage() {
           )}
         </div>
       </div>
+      {organizing && <OrganizeModal title="Organize library" onClose={() => setOrganizing(false)} onDone={() => { void reload(); void reloadMoves(); }} />}
     </>
   );
 }

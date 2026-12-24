@@ -17,6 +17,10 @@ export interface ChartRow {
   last_chart_date: string | null;
   last_error: string | null;
   created_at: string;
+  /** JSON Schedule; null = legacy behaviour (refresh every refresh_hours). */
+  schedule: string | null;
+  search_after_refresh: number;
+  last_run_at: string | null;
 }
 
 export interface ChartTrackRow {

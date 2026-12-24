@@ -15,8 +15,11 @@ export interface Track {
   firstSeen: string;
   droppedAt: string | null;
   status: TrackStatus;
-  library?: { source: 'folder' | 'plex'; artist: string; title: string; album?: string | null };
-  grab?: { id: number; status: string; releaseTitle: string; progress: number | null; message: string | null; grabbedAt: string };
+  library?: { source: 'folder' | 'plex'; artist: string; title: string; album?: string | null; path?: string; format?: string };
+  grab?: {
+    id: number; status: string; releaseTitle: string; progress: number | null; message: string | null; grabbedAt: string;
+    importStatus?: 'imported' | 'blocked' | 'skipped' | null; importMessage?: string | null;
+  };
   charts?: string[];
 }
 
@@ -34,8 +37,20 @@ export interface ChartSummary {
   lastError: string | null;
   coverUrl: string | null;
   refreshing?: boolean;
+  schedule: Schedule | null;
+  scheduleText: string;
+  searchAfterRefresh: boolean;
+  timezone: string;
+  nextRunAt: string | null;
+  nextRunText: string;
+  lastRunAt: string | null;
+  lastRunText: string;
   stats: { total: number; available: number; wanted: number; missing: number; dropped: number };
 }
+
+export type Schedule =
+  | { type: 'interval'; every: number; unit: 'hours' | 'days' | 'weeks' }
+  | { type: 'weekly'; weekday: number; time: string; everyWeeks: number; anchor?: string };
 
 export interface ChartDetail extends ChartSummary {
   tracks: Track[];
@@ -118,6 +133,68 @@ export interface Grab {
   message: string | null;
   grabbed_at: string;
   updated_at: string;
+  import_status?: 'imported' | 'blocked' | 'skipped' | null;
+  import_message?: string | null;
+  imported_path?: string | null;
+}
+
+export interface PlanItem {
+  id: string;
+  source: string;
+  dest: string;
+  artist: string;
+  title: string;
+  album: string | null;
+  status: 'move' | 'album' | 'conflict';
+  selected: boolean;
+  reason?: string;
+  fromChart: boolean;
+}
+
+export interface OrganizePlan {
+  items: PlanItem[];
+  alreadyOrganized: number;
+  writable: boolean;
+  blockedReason?: string;
+  format: { file: string; folder: string; rename: boolean };
+}
+
+export interface ApplyResult {
+  batchId: string;
+  moved: Array<{ source: string; dest: string }>;
+  failed: Array<{ source: string; error: string }>;
+}
+
+export interface MoveBatch {
+  batchId: string;
+  kind: string;
+  createdAt: string;
+  files: number;
+  undoneAt: string | null;
+  canUndo: boolean;
+  moves: Array<{ source: string; dest: string; method: string }>;
+}
+
+export interface MediaSettings {
+  renameFiles: boolean;
+  fileFormat: string;
+  folderFormat: string;
+  rootFolder: string;
+  replaceIllegal: boolean;
+  colonReplacement: 'dash' | 'spaceDash' | 'delete';
+  importCompleted: boolean;
+  torrentImportMode: 'hardlink' | 'copy';
+  remotePathMappings: Array<{ remote: string; local: string }>;
+  plexRefresh: boolean;
+}
+
+export interface MediaSettingsResponse extends MediaSettings {
+  defaults: MediaSettings;
+  tokens: Array<{ token: string; description: string; example: string }>;
+  roots: string[];
+  musicReadOnly: boolean;
+  downloadsPath: string | null;
+  writeBlockedReason: string | null;
 }
 
 export class ApiError extends Error {

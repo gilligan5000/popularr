@@ -9,7 +9,7 @@ export interface AppConfig {
   port: number;
   host: string;
   dataDir: string;
-  /** Library folders (read-only). Can be extended from the Settings UI. */
+  /** Library folders. Can be extended from the Settings UI. */
   libraryPaths: string[];
   /** Disable built-in authentication (only when protected by a reverse proxy / SSO). */
   authDisabled: boolean;
@@ -17,6 +17,10 @@ export interface AppConfig {
   secureCookies: boolean;
   webDir: string;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
+  /** POPULARR_MUSIC_READONLY=true: never write to the music library (renaming/moving/importing disabled). */
+  musicReadOnly: boolean;
+  /** Optional downloads folder visible inside the container (POPULARR_DOWNLOADS_PATH mounted at /downloads). */
+  downloadsPath?: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -32,5 +36,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     secureCookies: bool(env.POPULARR_SECURE_COOKIES),
     webDir: path.resolve(env.POPULARR_WEB_DIR ?? path.join(process.cwd(), '..', 'web', 'dist')),
     logLevel: (env.LOG_LEVEL as AppConfig['logLevel']) ?? 'info',
+    musicReadOnly: bool(env.POPULARR_MUSIC_READONLY),
+    downloadsPath: env.POPULARR_DOWNLOADS_DIR?.trim() || undefined,
   };
 }

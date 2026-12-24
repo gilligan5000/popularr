@@ -1,16 +1,28 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Bookmark, BookmarkX, Eraser, History, Pencil, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Bookmark, BookmarkX, Eraser, FolderSync, History, LayoutGrid, List, Pencil, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useApp } from '../App';
-import { api, del, post, put, type ChartDetail, type Track } from '../api';
+import { api, del, post, put, type ChartDetail, type Schedule, type Track } from '../api';
 import { Loading, Modal, ToolbarButton, usePoll, useToast } from '../components/common';
-import { InteractiveSearch, Legend, TrackCard } from '../components/tracks';
+import { InteractiveSearch, Legend, TrackCard, TrackTable } from '../components/tracks';
+import { OrganizeModal } from '../components/organize';
+import { ScheduleEditor } from '../components/schedule';
 import { formatDate, timeAgo } from '../format';
 
 type Filter = 'all' | 'missing' | 'available' | 'wanted';
 const FILTERS: Array<[Filter, string]> = [['all', 'All'], ['missing', 'Missing'], ['available', 'On Disk'], ['wanted', 'In Progress']];
 const matches = (t: Track, f: Filter) =>
   f === 'all' || (f === 'missing' ? t.status === 'missing' || t.status === 'failed' : f === 'available' ? t.status === 'available' : ['grabbed', 'downloading', 'downloaded'].includes(t.status));
+
+type View = 'tiles' | 'list';
+const VIEW_KEY = 'popularr.chartView';
+function initialView(): View {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'tiles';
+  } catch {
+    return 'tiles';
+  }
+}
 
 export function ChartDetailPage() {
   const { id } = useParams();
@@ -23,6 +35,12 @@ export function ChartDetailPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [interactive, setInteractive] = useState<Track | null>(null);
   const [editing, setEditing] = useState(false);
+  const [organizing, setOrganizing] = useState(false);
+  const [view, setViewState] = useState<View>(initialView);
+  const setView = (v: View) => {
+    setViewState(v);
+    try { localStorage.setItem(VIEW_KEY, v); } catch { /* private mode */ }
+  };
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [history, setHistory] = useState<Array<{ chart_date: string; fetched_at: string; entries: number }> | null>(null);
 
@@ -77,6 +95,10 @@ export function ChartDetailPage() {
         <ToolbarButton icon={<Pencil size={20} />} label="Edit" onClick={() => setEditing(true)} />
         <ToolbarButton icon={<History size={20} />} label="History" onClick={showHistory} />
         <ToolbarButton icon={<Eraser size={20} />} label="Clear Dropped" onClick={clearDropped} disabled={s.dropped === 0} />
+        <ToolbarButton icon={<FolderSync size={20} />} label="Organize" onClick={() => setOrganizing(true)} disabled={s.available === 0} />
+        <div className="sep" />
+        <ToolbarButton icon={<LayoutGrid size={20} />} label="Tiles" onClick={() => setView('tiles')} active={view === 'tiles'} />
+        <ToolbarButton icon={<List size={20} />} label="List" onClick={() => setView('list')} active={view === 'list'} />
         <div className="spacer" />
         <ToolbarButton icon={<Trash2 size={20} />} label="Delete" onClick={() => setConfirmDelete(true)} />
       </div>
@@ -90,12 +112,13 @@ export function ChartDetailPage() {
             <div className="sub">{chart.provider === 'billboard' ? 'Billboard' : chart.provider}{chart.category ? ` · ${chart.category}` : ''}</div>
             <div className="labels">
               <span className="label">Week of {formatDate(chart.chartDate)}</span>
-              <span className="label">Refreshed {timeAgo(chart.lastRefreshedAt)} · every {chart.refreshHours}h</span>
+              <span className="label" title={`Last run: ${chart.lastRunText}`}>Refreshed {timeAgo(chart.lastRefreshedAt)} · {chart.scheduleText}</span>
+              <span className="label" title={`Times in ${chart.timezone}`}>Next: {chart.nextRunText}{chart.nextRunAt ? ` (${chart.timezone})` : ''}</span>
               <span className="label">{s.total} songs</span>
               <span className="label" style={{ background: 'var(--available)' }}>{s.available} on disk</span>
               <span className="label" style={{ background: 'var(--missing)' }}>{s.missing} missing</span>
               {s.wanted > 0 && <span className="label" style={{ background: 'var(--grabbed)' }}>{s.wanted} in progress</span>}
-              {chart.autoSearch && <span className="label">Auto search</span>}
+              {(chart.autoSearch || chart.searchAfterRefresh) && <span className="label">Auto search</span>}
             </div>
             <div className="stat-bar progress" style={{ height: 8 }}>
               <div className="bg-available" style={{ width: pct(s.available) }} />
@@ -118,26 +141,33 @@ export function ChartDetailPage() {
         </div>
 
         {onChart.length === 0 && dropped.length === 0 && <div className="empty">No songs match this filter</div>}
-        <div className="track-grid">
-          {onChart.map((t) => <TrackCard key={t.id} t={t} onChanged={changed} onInteractive={setInteractive} />)}
-        </div>
+        {view === 'list' ? (
+          onChart.length > 0 && <TrackTable tracks={onChart} onChanged={changed} onInteractive={setInteractive} />
+        ) : (
+          <div className="track-grid">
+            {onChart.map((t) => <TrackCard key={t.id} t={t} onChanged={changed} onInteractive={setInteractive} />)}
+          </div>
+        )}
 
         {dropped.length > 0 && (
           <>
             <div className="section-title">Fell off the chart <span className="muted" style={{ fontSize: 13 }}>({dropped.length})</span><span className="line" /></div>
-            <div className="track-grid">
-              {dropped.map((t) => <TrackCard key={t.id} t={t} onChanged={changed} onInteractive={setInteractive} />)}
-            </div>
+            {view === 'list' ? <TrackTable tracks={dropped} onChanged={changed} onInteractive={setInteractive} /> : (
+              <div className="track-grid">
+                {dropped.map((t) => <TrackCard key={t.id} t={t} onChanged={changed} onInteractive={setInteractive} />)}
+              </div>
+            )}
           </>
         )}
       </div>
 
       {interactive && <InteractiveSearch track={interactive} onClose={() => setInteractive(null)} onGrabbed={changed} />}
+      {organizing && <OrganizeModal chartId={chart.id} title={`Organize files – ${chart.name}`} onClose={() => setOrganizing(false)} onDone={changed} />}
       {editing && <EditChart chart={chart} onClose={() => setEditing(false)} onSaved={changed} />}
       {confirmDelete && (
         <Modal title={`Delete ${chart.name}?`} onClose={() => setConfirmDelete(false)}
           footer={<><button className="btn" onClick={() => setConfirmDelete(false)}>Cancel</button><button className="btn danger" onClick={remove}>Delete</button></>}>
-          Removes the chart and its history from Popularr. Nothing in your music library is touched.
+          Removes the chart and its history from Popularr. No music files are touched.
         </Modal>
       )}
       {history && (
@@ -160,9 +190,11 @@ function EditChart({ chart, onClose, onSaved }: { chart: ChartDetail; onClose: (
   const [refreshHours, setRefreshHours] = useState(chart.refreshHours);
   const [autoSearch, setAutoSearch] = useState(chart.autoSearch);
   const [monitored, setMonitored] = useState(chart.monitored);
+  const [schedule, setSchedule] = useState<Schedule | null>(chart.schedule);
+  const [searchAfterRefresh, setSearchAfterRefresh] = useState(chart.searchAfterRefresh);
   const save = async () => {
     try {
-      await put(`/charts/${chart.id}`, { name, refreshHours, autoSearch, monitored });
+      await put(`/charts/${chart.id}`, { name, refreshHours, autoSearch, monitored, schedule, searchAfterRefresh });
       onSaved();
       onClose();
     } catch (err) {
@@ -174,8 +206,16 @@ function EditChart({ chart, onClose, onSaved }: { chart: ChartDetail; onClose: (
       footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save}>Save</button></>}>
       <div className="form-row"><label>Name</label><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></div>
       <div className="form-row"><label>Monitored</label><div><input type="checkbox" checked={monitored} onChange={(e) => setMonitored(e.target.checked)} /><div className="help">Unmonitored charts are not refreshed and not included in Wanted / Search all.</div></div></div>
-      <div className="form-row"><label>Refresh every (hours)</label><input className="input" type="number" min={1} max={168} value={refreshHours} onChange={(e) => setRefreshHours(Number(e.target.value))} /></div>
-      <div className="form-row"><label>Search automatically</label><div><input type="checkbox" checked={autoSearch} onChange={(e) => setAutoSearch(e.target.checked)} /><div className="help">Search for missing songs after a refresh brings new entries.</div></div></div>
+      <div className="form-row">
+        <label>Schedule</label>
+        <div>
+          <ScheduleEditor value={schedule} onChange={setSchedule} defaultLabel={`Every ${refreshHours} hours (default)`} />
+          <div className="help">Billboard publishes new charts once a week (on Tuesdays, dated the following Saturday), so weekly or every-other-week is plenty. A scheduled run refreshes the chart and then rescans your library for matches. Runs missed while Popularr was off happen once at startup.</div>
+        </div>
+      </div>
+      {!schedule && <div className="form-row"><label>Refresh every (hours)</label><input className="input" type="number" min={1} max={168} value={refreshHours} onChange={(e) => setRefreshHours(Number(e.target.value))} /></div>}
+      <div className="form-row"><label>Then search for missing songs</label><div><input type="checkbox" checked={searchAfterRefresh} onChange={(e) => setSearchAfterRefresh(e.target.checked)} /><div className="help">After every scheduled run, search the indexers for all missing songs of this chart. Off by default.</div></div></div>
+      <div className="form-row"><label>Search new entries</label><div><input type="checkbox" checked={autoSearch} onChange={(e) => setAutoSearch(e.target.checked)} /><div className="help">Search for songs that are new on the chart after a refresh.</div></div></div>
     </Modal>
   );
 }

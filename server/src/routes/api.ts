@@ -17,7 +17,11 @@ import { testIndexer } from '../integrations/newznab.js';
 import { testSabnzbd } from '../integrations/sabnzbd.js';
 import { testQbittorrent } from '../integrations/qbittorrent.js';
 import { testPlex } from '../integrations/plex.js';
-import { getApiKey, getGeneral, regenerateApiKey, saveGeneral } from '../settings.js';
+import { DEFAULT_MEDIA, getApiKey, getGeneral, getMedia, regenerateApiKey, saveGeneral, saveMedia, type MediaSettings } from '../settings.js';
+import { containerTimeZone, describeSchedule, formatLocal, nextRun, parseSchedule } from '../schedule.js';
+import { renderRelativePath, TOKENS, validateFormat } from '../files/naming.js';
+import { applyOrganize, moveHistory, planOrganize, undoBatch, writeBlockedReason } from '../files/organize.js';
+import { getSetting } from '../settings.js';
 import { log } from '../log.js';
 import { VERSION } from '../version.js';
 
@@ -136,8 +140,23 @@ export function apiRouter(app: Popularr): Router {
       } catch { /* expected for :ro mounts */ }
       return { path: p, readable, writable };
     });
+    const g = getGeneral(db);
+    const tz = containerTimeZone();
+    const lastScan = getSetting<number>(db, 'lastLibraryScan') ?? null;
+    let nextScan: number | null = null;
+    if (g.libraryScanSchedule) nextScan = nextRun(g.libraryScanSchedule, { lastRun: lastScan, after: Date.now(), tz });
+    else if (g.libraryScanHours > 0) nextScan = Math.max(Date.now(), (lastScan ?? 0) + g.libraryScanHours * 3600_000);
     return {
       version: VERSION,
+      timezone: tz,
+      musicReadOnly: config.musicReadOnly,
+      downloadsPath: config.downloadsPath ?? null,
+      writeBlockedReason: writeBlockedReason(app) ?? null,
+      libraryScanSchedule: {
+        text: describeSchedule(g.libraryScanSchedule, g.libraryScanSchedule ? undefined : g.libraryScanHours || undefined),
+        nextRunText: nextScan ? formatLocal(nextScan, tz) : 'Off',
+        lastRunText: lastScan ? formatLocal(lastScan, tz) : 'Never',
+      },
       uptimeSec: Math.round(process.uptime()),
       node: process.version,
       authDisabled: config.authDisabled,
@@ -187,11 +206,22 @@ export function apiRouter(app: Popularr): Router {
     const c = getChart(db, id(req));
     if (!c) throw new HttpStatusError(404, 'Chart not found');
     const b = req.body ?? {};
-    db.prepare('UPDATE charts SET name = ?, monitored = ?, auto_search = ?, refresh_hours = ? WHERE id = ?').run(
+    let schedule = c.schedule;
+    if (b.schedule !== undefined) {
+      const prev = c.schedule ? JSON.parse(c.schedule) : null;
+      const parsed = parseSchedule(b.schedule);
+      // Keep the original start (since/anchor) when nothing relevant changed, so editing the name doesn't shift runs.
+      const same = parsed && prev && JSON.stringify({ ...parsed, since: 0, anchor: 0 }) === JSON.stringify({ ...prev, since: 0, anchor: 0 })
+        && (!b.schedule.anchor || b.schedule.anchor === prev.anchor);
+      schedule = parsed ? JSON.stringify(same ? { ...parsed, since: prev.since, anchor: prev.anchor ?? undefined } : parsed) : null;
+    }
+    db.prepare('UPDATE charts SET name = ?, monitored = ?, auto_search = ?, refresh_hours = ?, schedule = ?, search_after_refresh = ? WHERE id = ?').run(
       b.name ? String(b.name).trim() : c.name,
       b.monitored === undefined ? c.monitored : b.monitored ? 1 : 0,
       b.autoSearch === undefined ? c.auto_search : b.autoSearch ? 1 : 0,
       b.refreshHours ? Math.max(1, Math.min(168, Number(b.refreshHours))) : c.refresh_hours,
+      schedule,
+      b.searchAfterRefresh === undefined ? c.search_after_refresh : b.searchAfterRefresh ? 1 : 0,
       c.id,
     );
     return app.chartDetail(c.id);
@@ -205,6 +235,23 @@ export function apiRouter(app: Popularr): Router {
   r.post('/charts/:id/refresh', h(async (req) => {
     const res = await refreshChart(db, id(req));
     return { ...res, added: res.added.length };
+  }));
+
+  /** Preview the next runs of a schedule before saving it. */
+  r.post('/schedule/preview', h((req) => {
+    const s = parseSchedule(req.body?.schedule);
+    const tz = containerTimeZone();
+    if (!s) return { text: 'Default interval', timezone: tz, next: [] };
+    const next: string[] = [];
+    let after = Date.now();
+    let last: number | null = null;
+    for (let i = 0; i < 3; i++) {
+      const t = nextRun(s, { lastRun: last ?? after, after, tz });
+      next.push(formatLocal(t, tz));
+      after = t;
+      last = t;
+    }
+    return { text: describeSchedule(s), timezone: tz, next, schedule: s };
   }));
 
   r.post('/charts/:id/clear-dropped', h((req) => {
@@ -258,6 +305,10 @@ export function apiRouter(app: Popularr): Router {
     await app.pollDownloads();
     return app.grabs();
   }));
+  r.post('/activity/:id/import', h(async (req) => {
+    db.prepare("UPDATE grabs SET import_status = NULL WHERE id = ? AND import_status != 'imported'").run(id(req));
+    return app.importGrab(id(req));
+  }));
   r.delete('/activity/:id', h((req) => {
     db.prepare('DELETE FROM grabs WHERE id = ?').run(id(req));
     return { ok: true };
@@ -277,9 +328,50 @@ export function apiRouter(app: Popularr): Router {
     return [...files, ...plex].slice(0, 300);
   }));
 
+  // ------------------------------------------------------------ organize (rename / move existing files)
+  const chartParam = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : Number(v) || undefined);
+  r.get('/organize/preview', h((req) => planOrganize(app, { chartId: chartParam(req.query.chartId) })));
+  r.post('/organize/apply', h((req) => {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+    if (!ids.length) throw new HttpStatusError(400, 'Nothing selected');
+    return applyOrganize(app, ids, chartParam(req.body?.chartId));
+  }));
+  r.get('/organize/history', h(() => moveHistory(app)));
+  r.post('/organize/undo/:batchId', h((req) => undoBatch(app, String(req.params.batchId))));
+
   // ------------------------------------------------------------ settings
   r.get('/settings/general', h(() => ({ ...getGeneral(db), envLibraryPaths: config.libraryPaths })));
   r.put('/settings/general', h((req) => saveGeneral(db, req.body ?? {})));
+
+  r.get('/settings/media', h(() => ({
+    ...getMedia(db),
+    defaults: DEFAULT_MEDIA,
+    tokens: TOKENS,
+    roots: app.libraryRoots(),
+    musicReadOnly: config.musicReadOnly,
+    downloadsPath: config.downloadsPath ?? null,
+    writeBlockedReason: writeBlockedReason(app) ?? null,
+  })));
+  r.put('/settings/media', h((req) => saveMedia(db, req.body ?? {})));
+  /** Live example for the formats being edited (not saved). */
+  r.post('/settings/media/preview', h((req) => {
+    const m: MediaSettings = { ...getMedia(db), ...(req.body ?? {}) };
+    const errors = [
+      ...validateFormat(String(m.fileFormat ?? ''), 'file').map((e) => `File name format: ${e}`),
+      ...validateFormat(String(m.folderFormat ?? ''), 'folder').map((e) => `Folder format: ${e}`),
+    ];
+    if (errors.length) return { errors, examples: [] };
+    const root = m.rootFolder || app.libraryRoots()[0] || '/music';
+    const samples = [
+      { artist: 'Kendrick Lamar Featuring SZA', title: 'luther', album: 'GNX', originalFilename: '03-kendrick_lamar-luther-(official video)-320kbps' },
+      { artist: 'Mariah Carey', title: 'All I Want For Christmas Is You', album: 'Merry Christmas', originalFilename: 'Mariah Carey - All I Want For Christmas Is You (Remastered 2019) [www.site.com]' },
+      { artist: 'Sabrina Carpenter', title: 'Espresso (Live)', album: null, originalFilename: 'Espresso (Live)' },
+    ];
+    return {
+      errors: [],
+      examples: samples.map((s) => ({ input: `${s.originalFilename}.mp3`, output: `${root.replace(/\/+$/, '')}/${renderRelativePath(s, '.mp3', m)}` })),
+    };
+  }));
 
   r.get('/settings/security', h(() => {
     const key = getApiKey(db);

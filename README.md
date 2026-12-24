@@ -15,13 +15,14 @@ Popularr works like the *arr apps you already know, but it is organised around *
   - **Apple Music Top Songs** for many countries.
   - A small provider interface (`server/src/charts/types.ts`) makes it easy to add more list sources.
 - **Visual chart pages**
-  - A card grid showing rank, artwork, artist, title, movement (▲ / ▼ / NEW), peak and weeks on chart.
+  - A card grid showing rank, artwork, artist, title, movement (▲ / ▼ / NEW), peak and weeks on chart, or a compact **list view** (rank, movement, artwork, title, artist, peak/weeks, status, file format, actions). The toggle is remembered per browser.
   - **On Disk** songs are green. **Missing** songs get a red outline and muted artwork. Grabbed and downloading songs are blue/purple.
   - Songs that **fell off the chart** move to a grayed-out section at the bottom.
-- **Chart history**: every refresh is stored as a snapshot, so "fell off" and "re-entered" are tracked correctly across refreshes. Charts refresh on a schedule (every 12 h by default, adjustable per chart).
+- **Chart history**: every refresh is stored as a snapshot, so "fell off" and "re-entered" are tracked correctly across refreshes. 
+- **Per-chart schedules**: every N hours/days/weeks, or a weekday and time repeated every N weeks (for example *every 2 weeks on Sunday at 02:00*). A run refreshes the chart, rescans the library and can optionally search for missing songs. The library scan can have its own schedule.
 - **Library matching** from two sources:
-  - a **read-only folder scan** that reads audio tags (MP3, FLAC, M4A, OGG, Opus, …) and falls back to `Artist - Title` file names;
-  - **Plex** music libraries (read-only, through the Plex API).
+  - a **folder scan** (read-only) that reads audio tags (MP3, FLAC, M4A, OGG, Opus, …) and falls back to `Artist - Title` file names;
+  - **Plex** music libraries (through the Plex API; Popularr only reads them and, optionally, asks Plex to rescan after imports).
   - Matching is robust: it normalises `feat.`/`ft.`/`&`/`x`/`with`, accents, punctuation, `(Remastered 2019)`, `- Radio Edit` and similar. Live, karaoke, instrumental, remix and other versions are not treated as the original.
 - **Search**
   - **Automatic search** grabs the best-scoring release.
@@ -30,20 +31,37 @@ Popularr works like the *arr apps you already know, but it is organised around *
 - **Integrations** (Settings, each with a *Test* button):
   - Indexers: **Newznab** (Usenet) and **Torznab** (torrents), for example through Prowlarr or Jackett.
   - Download clients: **SABnzbd** and **qBittorrent**.
-  - Media server: **Plex** (read-only).
+  - Media server: **Plex** (library listing, optional rescan after imports).
 - **Activity**: tracks the downloads Popularr handed off, polling the clients for progress and completion.
+- **File management like Lidarr** (can be switched off): finished downloads are imported with clean names (`{Artist Name}/Singles/{Artist Name} - {Track Title}` by default), and an **Organize** preview renames/moves files already in your library, with Undo.
 
-## Read-only by design
+## File management
 
-Popularr **only reads** your music. It never writes, tags, moves, renames or deletes anything in your library folders, and it does **no post-processing or importing**. It only connects indexers to download clients. Point your download client's "completed" folder wherever you like (another tool can import from there). Songs show up as *On Disk* after the next library scan or Plex sync.
+Popularr can keep your singles tidy, Lidarr-style. Configure it under **Settings → Media Management**.
 
-How this is enforced:
+- **Naming**: rename on/off, track format (default `{Artist Name} - {Track Title}`) and folder format (default `{Artist Name}/Singles`), with clickable tokens and a live example. `{Artist Name}` is the main artist (featured artists dropped, so all songs of an artist share one folder); `{Artist Credit}` keeps the full credit. Names come from the matched chart entry first, then the file's tags, then the cleaned file name. Bloat (track numbers, site/release-group tags, bitrate, "Official Video", "Remastered") is removed; Live / Remix / Acoustic / Edit versions are kept. Illegal characters are replaced, colons handled as you choose.
+- **Import of completed downloads** that Popularr grabbed: only the audio file matching the wanted song is imported (plus a matching `.lrc`); everything else in the download is left alone. SABnzbd downloads are **moved**; torrents are **hardlinked** (falls back to copy) so seeding keeps working. If an import is blocked (path not visible, folder not writable, no matching file), **Activity** shows why and offers *Retry import*.
+- **Organize** (chart toolbar or **Library → Organize Library**): files already in your library are **never touched automatically**. Organize shows *current path → new path* with checkboxes; nothing happens until you apply. Files that look like part of an album (album tag / other tracks of it in the same folder) are unselected by default. Every run is listed under **Library → File history** and can be undone.
+- After files change, the index is updated and Plex is asked to rescan (optional).
 
-1. The compose file mounts your music read-only (`read_only: true`), so the kernel refuses writes. It never creates the folder on the host.
-2. The scanner only uses `opendir`/`stat` and read-only file opens. A unit test (`server/test/readonly.test.ts`) fails the build if file-mutating `fs` calls appear in the library code. The end-to-end test hashes the library folder before and after a scan.
-3. **Library → Library folders** shows whether each folder is readable and warns if a mount is writable.
+Safety rules (enforced in code and tests):
 
-The only place Popularr writes is its own `/config` directory (SQLite database).
+1. Files are never overwritten and never deleted. Tags and audio content are never changed.
+2. Writes stay inside your library folders (and the downloads folder for SABnzbd moves); `../` tricks and symlinks that lead outside them are refused.
+3. Moves across filesystems are copied, verified with SHA-256, and only then is the source removed.
+4. The server recomputes every Organize plan when you apply it; paths sent by the browser are never used.
+5. All file writes live in one module (`server/src/files/fileops.ts`). A unit test (`server/test/readonly.test.ts`) fails the build if any other code calls file-mutating `fs` functions, and the scanner stays strictly read-only.
+
+**Read-only mode:** set `POPULARR_MUSIC_READONLY=true`. The music folder is mounted read-only again and Popularr only scans (imports and Organize are disabled, with a message in the UI).
+
+### Downloads, hardlinks and remote path mappings
+
+Popularr must see the files your download client finished. Either:
+
+- keep the client's completed folder **inside** your music folder, or
+- set `POPULARR_DOWNLOADS_PATH` to the client's completed folder on the host; it is mounted at `/downloads`.
+
+Hardlinks only work when the download and the music folder are on the **same filesystem and inside the same container mount**. With two separate mounts (`/music` and `/downloads`), Popularr copies torrent files instead (the seed is kept). If the client reports a path Popularr can't see (for example `/data/complete` inside the qBittorrent container), add a **remote path mapping** in Media Management: `/data/complete` → `/downloads`.
 
 ## Quick start (docker compose)
 
@@ -72,10 +90,12 @@ Open `http://<host>:<PORT>`, then:
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
-| `POPULARR_MUSIC_PATH` | **yes** | – | **Full path on the host** to your music folder. It is mounted read-only at `/music`. The folder must already exist: it is never created. |
+| `POPULARR_MUSIC_PATH` | **yes** | – | **Full path on the host** to your music folder, mounted at `/music`. The folder must already exist: it is never created. |
 | `PORT` | no | `8787` | Host port for the web UI. Inside the container the app always listens on 8787. |
-| `PUID` / `PGID` | no | `1000` / `1000` | User and group the app runs as. They must be able to **read** your music. |
-| `TZ` | no | `UTC` | Time zone, for example `America/New_York` |
+| `PUID` / `PGID` | no | `1000` / `1000` | User and group the app runs as. They must be able to **read and write** your music folder (for imports and Organize). If they can't, the UI says so and file management is paused. |
+| `TZ` | no | `UTC` | Time zone used by schedules, for example `America/New_York`. With the default, "02:00" means 02:00 UTC. Daylight saving is handled. |
+| `POPULARR_DOWNLOADS_PATH` | no | – | Host path of your download client's completed folder, mounted at `/downloads`. Make sure it exists (Docker creates missing folders for this optional mount). |
+| `POPULARR_MUSIC_READONLY` | no | `false` | `true` mounts the music read-only and turns off renaming, moving and importing. |
 | `POPULARR_SECURE_COOKIES` | no | `false` | Set to `true` behind an HTTPS reverse proxy. |
 
 The paths inside the container are fixed: music is at `/music` and the database at `/config`. A stack variable such as `POPULARR_LIBRARY_PATHS` is **ignored** by the compose file, so you can delete it. To add more music folders, mount them yourself and add their container paths under **Settings → General**.
@@ -85,10 +105,14 @@ The database lives in the named volume `popularr-config`. `/config` in the image
 ### Portainer (Git stack)
 
 1. **Stacks → Add stack → Repository.** Use repository URL `https://github.com/gilligan5000/popularr`, reference `refs/heads/main` and compose path `docker-compose.yml`.
-2. Under **Environment variables**, add `POPULARR_MUSIC_PATH` and optionally `PORT`, `PUID`, `PGID` and `TZ` (see the table above).
+2. Under **Environment variables**, add `POPULARR_MUSIC_PATH` and optionally `PORT`, `PUID`, `PGID`, `TZ`, `POPULARR_DOWNLOADS_PATH` and `POPULARR_MUSIC_READONLY` (see the table above).
 3. Deploy. Portainer builds the image from the repository.
 
 `POPULARR_MUSIC_PATH` must be the **full host path** as the Docker host sees it. On TrueNAS SCALE, pools are normally mounted under `/mnt/<pool>`, so a dataset `YottaPool96TB/Media/Music` is `/mnt/YottaPool96TB/Media/Music`. If the path is missing, deploy fails with *"Set POPULARR_MUSIC_PATH …"*. If the path is wrong, it fails with a "bind source path does not exist" error instead of creating a folder.
+
+### Updating
+
+In Portainer open **Stacks → popularr → Pull and redeploy** (Git stacks) so the image is rebuilt from `main`. The database upgrades itself on start; charts, settings and credentials are kept. Existing charts keep their refresh interval until you give them a schedule (chart → **Edit → Schedule**).
 
 ### Upgrading from the old `./config` bind mount
 
@@ -127,6 +151,7 @@ Popularr controls your download clients and can see your indexer keys, so it alw
 - Recommendations:
   - Do not expose port 8787 directly to the internet. Use a VPN or a reverse proxy with HTTPS.
   - Keep the compose hardening options (`read_only`, `cap_drop`, `no-new-privileges`, non-root user).
+- **Files**: the container filesystem is read-only; Popularr can write only to `/config`, your music folder and (for SABnzbd moves) `/downloads`. It never deletes or overwrites files, and `POPULARR_MUSIC_READONLY=true` takes away write access to music entirely. See [File management](#file-management).
 
 ## How search works
 
@@ -180,6 +205,8 @@ Project layout:
 server/  Express 5 + TypeScript + better-sqlite3
   src/charts/        chart providers (Billboard, Apple Music), snapshots and history
   src/library/       read-only folder scanner + match index (folder + Plex)
+  src/files/         naming, imports, organize; fileops.ts is the only module that writes files
+  src/schedule.ts    schedule maths (container TZ, DST)
   src/integrations/  Newznab/Torznab, SABnzbd, qBittorrent, Plex
   src/search/        release scoring
   test/              unit tests, mock services, end-to-end test
